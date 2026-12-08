@@ -274,7 +274,10 @@
           enterCodeLabel: 'Sinf kodini kiriting',
           continueBtn: 'Davom etish',
           loginBtn: 'Tizimga kirish',
+          nav_ai: 'Sinf Portal AI',
           nav_home: 'Asosiy',
+          nav_kutubxona: 'Kutubxona',
+          nav_obunalar: 'Obunalar',
           nav_chat: 'Chat',
           nav_ballondor: "BalonDo'r",
           nav_reyting: 'Sinf reytingi',
@@ -335,7 +338,10 @@
           enterCodeLabel: 'Введите код класса',
           continueBtn: 'Продолжить',
           loginBtn: 'Войти в систему',
+          nav_ai: 'Sinf Portal AI',
           nav_home: 'Главная',
+          nav_kutubxona: 'Библиотека',
+          nav_obunalar: 'Подписки',
           nav_chat: 'Чат',
           nav_ballondor: "BalonDo'r",
           nav_reyting: 'Рейтинг класса',
@@ -396,7 +402,10 @@
           enterCodeLabel: 'Enter class code',
           continueBtn: 'Continue',
           loginBtn: 'Sign In',
+          nav_ai: 'Sinf Portal AI',
           nav_home: 'Home',
+          nav_kutubxona: 'Library',
+          nav_obunalar: 'Subscriptions',
           nav_chat: 'Chat',
           nav_ballondor: "BalonDo'r",
           nav_reyting: 'Class Rating',
@@ -774,6 +783,25 @@
         galleryPosts: [],
         notifications: [],
         privateChats: {},
+        libraryBooks: [
+          {
+            id: 'bk1',
+            title: 'C++ Asoslari va Algoritmlar',
+            author: '6-d Dasturlash Maktabi',
+            category: 'Dasturlash',
+            emoji: '⚡',
+            content: '1-bob: C++ ga kirish. Har bir C++ dasturi #include <iostream> va int main() funksiyasidan boshlanadi. Ekranga chiqarish uchun cout << "Salom"; ishlatiladi.\n\n2-bob: O‘zgaruvchilar. Butun sonlar uchun int va long long, haqiqiy sonlar uchun double, matnlar uchun string ishlatiladi.\n\n3-bob: Shart operatorlari (if / else). Agar shart rost bo‘lsa if bloki, aks holda else bloki bajariladi.\n\n4-bob: Sikllar (for va while). Takrorlanuvchi amallarni bajarish uchun for(int i=1; i<=n; i++) ishlatiladi. Massivlar va vector bilan ishlash olimpiada masalalarida juda muhimdir.'
+          },
+          {
+            id: 'bk2',
+            title: '6-sinf Matematika Formulalar To‘plami',
+            author: 'Matematika Kafedrasi',
+            category: 'Matematika',
+            emoji: '📐',
+            content: '1-qism: Kasrlar. Oddiy kasrlarni qo‘shish va ayirishda umumiy maxraj topiladi. Kasrni kasrga bo‘lish uchun ikkinchi kasrning teskarisiga ko‘paytiriladi.\n\n2-qism: Proporsiya va Foizlar. Sonning P foizini topish uchun sonni P ga ko‘paytirib 100 ga bo‘lamiz.\n\n3-qism: Geometriya. To‘g‘ri to‘rtburchak yuzi S = a * b, perimetri P = 2 * (a + b). Kvadrat yuzi S = a^2.\n\n4-qism: Tub va murakkab sonlar. EKUB va EKUK ni topish usullari hamda bo‘linish belgilari (2, 3, 5, 9, 10).'
+          }
+        ],
+        dailyUsage: {},
         newsPosts: [
           { id: 'nw1', category: 'E’lon', title: '6-d Sinf Portali To‘liq Ishga Tushdi!', text: 'Barcha 23 o‘quvchi uchun Chat, Shaxmat, Olimpiadalar, CP Codex, Kurslar va Arcade bo‘limlari ochildi. Har kuni kirib +1 coin olishni unutmang!', author: 'Founder (JK)', date: '2026-12-07', reactions: { like: [], fire: [] } }
         ],
@@ -848,7 +876,9 @@
               notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
               privateChats: parsed.privateChats || {},
               auctions: Array.isArray(parsed.auctions) ? parsed.auctions : DEFAULT_STATE.auctions,
-              newsPosts: Array.isArray(parsed.newsPosts) && parsed.newsPosts.length ? parsed.newsPosts : DEFAULT_STATE.newsPosts
+              newsPosts: Array.isArray(parsed.newsPosts) && parsed.newsPosts.length ? parsed.newsPosts : DEFAULT_STATE.newsPosts,
+              libraryBooks: Array.isArray(parsed.libraryBooks) && parsed.libraryBooks.length ? parsed.libraryBooks : DEFAULT_STATE.libraryBooks,
+              dailyUsage: parsed.dailyUsage || {}
             };
           }
         } catch (e) {
@@ -1414,6 +1444,63 @@
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       }
 
+      const SUB_PLANS = {
+        free: {
+          id: 'free', name: 'Oddiy (Bepul)', priceMonth: '0 so‘m', priceYear: '0 so‘m',
+          dailyCoins: 1, arcadeLimit: 1, battleLimit: 1, libraryPct: 25, coursesLimit: 1, aiLimit: 10,
+          canCpCodex: false, canAddMasalalar: false, badge: 'bg-slate-100 text-slate-600'
+        },
+        plus: {
+          id: 'plus', name: 'Sinf Portal Plus', priceMonth: '10.000 so‘m/oy', priceYear: '100.000 so‘m/yil',
+          dailyCoins: 10, arcadeLimit: 5, battleLimit: 5, libraryPct: 50, coursesLimit: 2, aiLimit: 50,
+          canCpCodex: false, canAddMasalalar: false, badge: 'bg-sky-100 text-sky-700'
+        },
+        pro: {
+          id: 'pro', name: 'Sinf Portali Pro', priceMonth: '25.000 so‘m/oy', priceYear: '250.000 so‘m/yil',
+          dailyCoins: 15, arcadeLimit: 10, battleLimit: 10, libraryPct: 60, coursesLimit: 3, aiLimit: 100,
+          canCpCodex: false, canAddMasalalar: false, badge: 'bg-violet-100 text-violet-700'
+        },
+        ultra: {
+          id: 'ultra', name: 'Sinf Portal Ultra', priceMonth: '50.000 so‘m/oy', priceYear: '500.000 so‘m/yil',
+          dailyCoins: 50, arcadeLimit: 100, battleLimit: 100, libraryPct: 100, coursesLimit: 999, aiLimit: 500,
+          canCpCodex: true, canAddMasalalar: true, badge: 'bg-gradient-to-r from-amber-500 to-orange-500 text-white'
+        }
+      };
+
+      function getUserPlan(u) {
+        if (!u) return SUB_PLANS.free;
+        if (u.role === 'admin') return { ...SUB_PLANS.ultra, name: 'Founder (Cheksiz)', arcadeLimit: 9999, battleLimit: 9999, aiLimit: 9999 };
+        const sub = u.subscription;
+        if (sub && sub.plan && SUB_PLANS[sub.plan]) {
+          if (!sub.expiresAt || Date.now() <= sub.expiresAt) {
+            return SUB_PLANS[sub.plan];
+          }
+        }
+        return SUB_PLANS.free;
+      }
+
+      function getUsageToday(uid) {
+        const today = getTodayDateStr();
+        if (!state.dailyUsage) state.dailyUsage = {};
+        if (!state.dailyUsage[today]) state.dailyUsage[today] = {};
+        if (!state.dailyUsage[today][uid]) state.dailyUsage[today][uid] = { battle: 0, arcade: 0, ai: 0 };
+        return state.dailyUsage[today][uid];
+      }
+
+      function consumeDailyLimit(key) {
+        if (!currentUser || currentUser.role === 'admin') return true;
+        const plan = getUserPlan(currentUser);
+        const usage = getUsageToday(currentUser.id);
+        const limit = key === 'battle' ? plan.battleLimit : key === 'arcade' ? plan.arcadeLimit : plan.aiLimit;
+        if ((usage[key] || 0) >= limit) {
+          showToast(`Bugungi ${key.toUpperCase()} limitingiz tugadi (${usage[key]}/${limit})! Obunalar bo‘limidan tarifingizni oshiring.`, 'warning');
+          return false;
+        }
+        usage[key] = (usage[key] || 0) + 1;
+        saveState();
+        return true;
+      }
+
       function awardDailyLoginAndBirthday() {
         if (!currentUser) return;
         const today = getTodayDateStr();
@@ -1423,12 +1510,13 @@
 
         if (!state.lastLoginReward) state.lastLoginReward = {};
         if (state.lastLoginReward[u.id] !== today) {
-          u.coins = (u.coins || 0) + 1;
+          const dCoins = getUserPlan(u).dailyCoins || 1;
+          u.coins = (u.coins || 0) + dCoins;
           u.streak = (u.streak || 0) + 1;
           state.lastLoginReward[u.id] = today;
           saveState();
           updateHeader();
-          showToast(`Kunlik kirish bonusi: +1 coin! (🔥 ${u.streak} kunlik seriya)`, 'success');
+          showToast(`Kunlik kirish bonusi (${getUserPlan(u).name}): +${dCoins} coin! (🔥 ${u.streak} kun)`, 'success');
         }
 
         if (!state.lastBirthdayGift) state.lastBirthdayGift = {};
@@ -1532,6 +1620,7 @@
 
       function getTabs() {
         const tabs = [
+          { id: 'ai', label: t('nav_ai'), icon: 'sparkles' },
           { id: 'home', label: t('nav_home'), icon: 'home' },
           { id: 'chat', label: t('nav_chat'), icon: 'message-square' },
           { id: 'ballondor', label: t('nav_ballondor'), icon: 'trophy' },
@@ -1548,10 +1637,15 @@
           { id: 'galereya', label: t('nav_galereya'), icon: 'images' },
           { id: 'arcade', label: t('nav_arcade'), icon: 'gamepad-2' },
           { id: 'yangiliklar', label: t('nav_news'), icon: 'newspaper' },
+          { id: 'kutubxona', label: t('nav_kutubxona'), icon: 'library' },
+          { id: 'obunalar', label: t('nav_obunalar'), icon: 'crown' },
           { id: 'battle', label: t('nav_battle'), icon: 'swords' },
           { id: 'maslahat', label: t('nav_maslahat'), icon: 'send' },
           { id: 'profile', label: t('nav_profile'), icon: 'user-circle' }
         ];
+        if (currentUser && currentUser.role !== 'admin' && getUserPlan(currentUser).canCpCodex) {
+          tabs.push({ id: 'cpjudge', label: t('nav_cpjudge'), icon: 'terminal' });
+        }
         if (currentUser && currentUser.role === 'admin') {
           tabs.push({ id: 'cpjudge', label: t('nav_cpjudge'), icon: 'terminal' });
           tabs.push({ id: 'admin', label: t('nav_admin'), icon: 'shield-check' });
@@ -1599,12 +1693,13 @@
         clearAllIntervals();
         updateHeader();
         const container = document.getElementById('main-content');
-        if (activeTab === 'home') renderHome(container);
+        if (activeTab === 'ai') renderSinfAi(container);
+        else if (activeTab === 'home') renderHome(container);
         else if (activeTab === 'chat') renderChat(container);
         else if (activeTab === 'ballondor') renderBallonDor(container);
         else if (activeTab === 'reyting') renderReyting(container);
         else if (activeTab === 'market') renderMarket(container);
-        else if (activeTab === 'cpjudge' && currentUser.role === 'admin') renderCpJudge(container);
+        else if (activeTab === 'cpjudge' && (currentUser.role === 'admin' || getUserPlan(currentUser).canCpCodex)) renderCpJudge(container);
         else if (activeTab === 'olimpiada') renderOlimpiadalar(container);
         else if (activeTab === 'codecup') renderCodeCupRating(container);
         else if (activeTab === 'kurslar') renderKurslar(container);
@@ -1616,6 +1711,8 @@
         else if (activeTab === 'galereya') renderGalereya(container);
         else if (activeTab === 'arcade') renderArcade(container);
         else if (activeTab === 'yangiliklar') renderYangiliklar(container);
+        else if (activeTab === 'kutubxona') renderKutubxona(container);
+        else if (activeTab === 'obunalar') renderObunalar(container);
         else if (activeTab === 'battle') renderBattle(container);
         else if (activeTab === 'maslahat') renderMaslahat(container);
         else if (activeTab === 'profile') renderProfile(container);
@@ -4051,6 +4148,13 @@
 
           document.getElementById('crs-back-btn')?.addEventListener('click', () => { activeCourseId = null; renderActiveTab(); });
           document.getElementById('crs-enroll-form')?.addEventListener('submit', (e) => {
+            const plan = getUserPlan(currentUser);
+            const enrolledCount = (state.courses || []).filter(c => Array.isArray(c.enrolled) && c.enrolled.includes(currentUser.id)).length;
+            if (enrolledCount >= plan.coursesLimit) {
+              e.preventDefault();
+              showToast(`Sizning tarifingizda (${plan.name}) ko‘pi bilan ${plan.coursesLimit} ta kurs tanlash mumkin! Obunalar bo‘limidan tarifni oshiring.`, 'warning');
+              return;
+            }
             e.preventDefault();
             const lVal = document.getElementById('ce-login').value.trim();
             const pVal = document.getElementById('ce-pass').value;
@@ -4179,6 +4283,7 @@
                 <div class="flex items-center justify-between">
                   <h3 class="font-bold text-base text-slate-900 dark:text-white">📐 Matematika & Yozma Masalalar (${mathList.length})</h3>
                   <button type="button" data-go-tab="math" class="text-xs font-bold text-indigo-600 hover:underline">Math bo‘limida ishlash →</button>
+                  ${(currentUser.role === 'admin' || getUserPlan(currentUser).canAddMasalalar) ? `<button id="mas-ultra-add-btn" type="button" class="px-2.5 py-1 rounded-lg bg-amber-500 text-white text-[11px] font-bold">+ Savol qo‘shish</button>` : ''}
                 </div>
                 <div class="space-y-2">
                   ${mathList.slice(0, 4).map(m => `
@@ -4195,6 +4300,10 @@
         container.querySelectorAll('[data-go-tab]').forEach(btn => {
           btn.addEventListener('click', () => { activeTab = btn.getAttribute('data-go-tab'); renderNav(); renderActiveTab(); });
         });
+        document.getElementById('mas-ultra-add-btn')?.addEventListener('click', () => {
+          activeTab = 'math'; renderNav(); renderActiveTab();
+          setTimeout(() => document.getElementById('math-add-btn')?.click(), 60);
+        });
       }
 
       // 5E. MATH SECTION (Math va C++ yozma javobli savollar — Founder boshqaradi)
@@ -4208,7 +4317,7 @@
                 <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">Math & C++ — Yozma masalalar</h2>
                 <p class="text-xs text-slate-500 mt-0.5">Matematika va C++ bo‘yicha yozma javobli savollarni yeching!</p>
               </div>
-              ${isAdmin ? `<button id="math-add-btn" type="button" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">+ Yangi savol tuzish</button>` : ''}
+              ${(isAdmin || getUserPlan(currentUser).canAddMasalalar) ? `<button id="math-add-btn" type="button" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">+ Yangi savol tuzish</button>` : ''}
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -4263,7 +4372,7 @@
           });
         });
 
-        if (isAdmin) {
+        if (isAdmin || getUserPlan(currentUser).canAddMasalalar) {
           document.getElementById('math-add-btn')?.addEventListener('click', () => {
             openModal('Math / C++ — Yozma javobli savol tuzish', `
               <form id="math-add-form" class="space-y-3">
@@ -4662,6 +4771,25 @@
               ` : ''}
             </div>
 
+            <!-- 23 talik Saralash Bosqichi -->
+            <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-5 shadow-lg space-y-3">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h3 class="font-bold text-slate-900 dark:text-white text-sm">👥 1-bosqich: 23 talik Saralash (${state.users.filter(u=>u.role!=='admin').length} o‘quvchi)</h3>
+                <span class="text-xs text-slate-500">Saralashdan ${minScore}+ ball olganlar Chorak finalga chiqadi</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                ${state.users.filter(u=>u.role!=='admin').sort((a,b)=>(b.points||0)-(a.points||0)).map((u, idx) => {
+                  const passed = (u.points||0) >= minScore || (u.codeCupRating||0) >= minScore;
+                  return `
+                    <div class="p-2.5 rounded-xl border text-xs ${passed ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'}">
+                      <div class="font-bold truncate text-slate-900 dark:text-white">${idx+1}. ${escapeHtml(u.fullName)}</div>
+                      <div class="text-[10px] ${passed ? 'text-emerald-600 font-bold' : 'text-slate-400'}">${u.points||0} ball ${passed ? '✓ O‘tdi' : ''}</div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
             <!-- Qualified list -->
             <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-5 shadow-lg space-y-3">
               <div class="flex items-center justify-between flex-wrap gap-2">
@@ -4907,6 +5035,21 @@
 
       function renderArcade(container) {
         if (snakeLoopId) { clearInterval(snakeLoopId); snakeLoopId = null; }
+        const arcPlan = getUserPlan(currentUser);
+        const arcUsage = getUsageToday(currentUser.id);
+        if (currentUser.role !== 'admin' && (arcUsage.arcade || 0) >= arcPlan.arcadeLimit) {
+          container.innerHTML = `
+            <div class="max-w-lg mx-auto bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border p-8 text-center space-y-4 animate-fade-up">
+              <div class="text-5xl">🔒</div>
+              <h3 class="text-xl font-extrabold text-slate-900 dark:text-white">Bugungi Arcade limitingiz tugadi (${arcUsage.arcade}/${arcPlan.arcadeLimit})</h3>
+              <p class="text-xs text-slate-500">Kuniga ko‘proq o‘ynash uchun <strong>Obunalar</strong> bo‘limidan Plus (5), Pro (10) yoki Ultra (100) tarifini tanlang!</p>
+              <button id="arc-go-sub" type="button" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-xs">Obunalarga o‘tish</button>
+            </div>
+          `;
+          document.getElementById('arc-go-sub')?.addEventListener('click', () => { activeTab = 'obunalar'; renderNav(); renderActiveTab(); });
+          return;
+        }
+        consumeDailyLimit('arcade');
         container.innerHTML = `
           <div class="space-y-5 animate-fade-up">
             <div class="bg-white/85 dark:bg-slate-900/80 wow-glass p-5 rounded-3xl border border-slate-200/80 dark:border-slate-800/80 shadow-lg flex flex-wrap items-center justify-between gap-3">
@@ -5214,6 +5357,604 @@
         }
       }
 
+      // 5L. SINF PORTAL AI (Chuqur fikrlash + Qadam-baqadam yechim + Ixtiyoriy Gemini API kaliti)
+      let aiMessages = [];
+      let aiIsTyping = false;
+      const GEMINI_KEY_STORAGE = 'sinf_6d_gemini_key_v1';
+
+      function getGeminiKey() {
+        try { return localStorage.getItem(GEMINI_KEY_STORAGE) || ''; } catch (e) { return ''; }
+      }
+
+      function formatAiHtml(txt) {
+        return escapeHtml(txt)
+          .replace(/```[a-zA-Z]*\n([\s\S]*?)```/g, '<pre class="my-2 p-3 rounded-xl bg-slate-950 text-emerald-300 font-mono text-xs overflow-x-auto">$1</pre>')
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded-md bg-indigo-500/15 dark:bg-indigo-400/20 text-indigo-700 dark:text-indigo-300 font-mono text-xs">$1</code>');
+      }
+
+      function gcd(a, b) { a = Math.abs(a); b = Math.abs(b); while (b) { [a, b] = [b, a % b]; } return a; }
+      function isPrimeNum(n) {
+        if (n < 2) return false;
+        for (let i = 2; i * i <= n; i++) if (n % i === 0) return false;
+        return true;
+      }
+
+      async function generateSmartAiReply(promptText) {
+        const q = (promptText || '').trim();
+        const ql = q.toLowerCase();
+
+        // If Founder/User added a real Gemini API key, use live Gemini 2.0 Flash!
+        const apiKey = getGeminiKey();
+        if (apiKey) {
+          try {
+            const sysCtx = `Sen 6-d sinf portalining aqlli yordamchisi (Sinf Portal AI) san. Foydalanuvchi: ${currentUser.fullName}, Ball: ${currentUser.points}, Coin: ${currentUser.coins}. O'zbek tilida aniq, mantiqiy va qadam-baqadam tushuntirib javob ber.`;
+            const contents = aiMessages.slice(-8).map(m => ({
+              role: m.role === 'user' ? 'user' : 'model',
+              parts: [{ text: m.text }]
+            }));
+            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: sysCtx }] },
+                contents
+              })
+            });
+            const data = await resp.json();
+            const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (reply) return reply;
+          } catch (e) {}
+        }
+
+        // Context-aware topic memory from previous user message
+        const prevUserMsgs = aiMessages.filter(m => m.role === 'user').map(m => m.text.toLowerCase());
+        const prevContext = prevUserMsgs.length >= 2 ? prevUserMsgs[prevUserMsgs.length - 2] : '';
+        const combined = /python|c\+\+|cpp|java/.test(ql) && q.split(' ').length <= 5 ? (prevContext + ' ' + ql) : ql;
+
+        // 1. Quadratic equation: e.g. x^2 - 5x + 6 = 0 or 2x^2 + 3x - 2 = 0
+        const quadMatch = q.replace(/\s+/g, '').match(/^(-?\d*)x\^2([+-]\d*)x([+-]\d+)=0$/i);
+        if (quadMatch) {
+          const a = quadMatch[1] === '' || quadMatch[1] === '+' ? 1 : quadMatch[1] === '-' ? -1 : Number(quadMatch[1]);
+          const b = quadMatch[2] === '+' ? 1 : quadMatch[2] === '-' ? -1 : Number(quadMatch[2]);
+          const c = Number(quadMatch[3]);
+          const D = b * b - 4 * a * c;
+          let steps = `🧠 **Fikrlash jarayoni:** Kvadrat tenglama \`ax² + bx + c = 0\` ko‘rinishida. Koeffitsiyentlar: a=${a}, b=${b}, c=${c}.\n1. Diskriminantni topamiz: D = b² - 4ac = (${b})² - 4·(${a})·(${c}) = **${D}**\n`;
+          if (D > 0) {
+            const x1 = (-b + Math.sqrt(D)) / (2 * a);
+            const x2 = (-b - Math.sqrt(D)) / (2 * a);
+            steps += `2. D > 0 bo‘lgani uchun 2 ta ildiz bor:\nx₁ = **${Number.isInteger(x1) ? x1 : x1.toFixed(2)}**, x₂ = **${Number.isInteger(x2) ? x2 : x2.toFixed(2)}**`;
+          } else if (D === 0) {
+            const x = -b / (2 * a);
+            steps += `2. D = 0 bo‘lgani uchun bitta ildiz: x = **${Number.isInteger(x) ? x : x.toFixed(2)}**`;
+          } else {
+            steps += `2. D < 0 bo‘lgani uchun haqiqiy ildizlari yo‘q.`;
+          }
+          return steps;
+        }
+
+        // 2. Linear equation: 2x + 6 = 14
+        const eqMatch = q.replace(/\s+/g, '').match(/^(-?\d*)x([+-]\d+)?=(-?\d+)$/i);
+        if (eqMatch) {
+          const a = eqMatch[1] === '' || eqMatch[1] === '+' ? 1 : eqMatch[1] === '-' ? -1 : Number(eqMatch[1]);
+          const b = eqMatch[2] ? Number(eqMatch[2]) : 0;
+          const c = Number(eqMatch[3]);
+          if (a !== 0) {
+            const x = (c - b) / a;
+            return `🧠 **Fikrlash jarayoni:** Noma’lum x ni bir tomonda, sonlarni ikkinchi tomonda jamlaymiz.\n1. ${a}x = ${c} ${b >= 0 ? '- ' + b : '+ ' + Math.abs(b)} = ${c - b}\n2. x = (${c - b}) / ${a} = **${Number.isInteger(x) ? x : x.toFixed(2)}**`;
+          }
+        }
+
+        // 3. EKUB / EKUK
+        const ekubMatch = ql.match(/(?:ekub|gcd)\D+(\d+)\D+(\d+)/);
+        if (ekubMatch) {
+          const a = Number(ekubMatch[1]), b = Number(ekubMatch[2]), g = gcd(a, b);
+          return `🧠 **Fikrlash (Evklid algoritmi):**\n${a} va ${b} sonlarining eng katta umumiy bo‘luvchisi **EKUB(${a}, ${b}) = ${g}**, eng kichik umumiy karralisi esa **EKUK = ${(a * b) / g}**.`;
+        }
+
+        // 4. Prime check: "17 tub sonmi"
+        const primeAsk = ql.match(/(\d+)\s*tub/);
+        if (primeAsk) {
+          const n = Number(primeAsk[1]);
+          return `🧠 **Fikrlash:** ${n} sonining bo‘luvchilarini tekshiramiz.\n**${n}** — ${isPrimeNum(n) ? 'tub son ✓ (faqat 1 ga va o‘ziga bo‘linadi)' : 'murakkab son ✗ (boshqa bo‘luvchilari ham bor)'}.`;
+        }
+
+        // 5. Factorial e.g. "5!"
+        const factMatch = ql.match(/^(\d+)\s*!$/);
+        if (factMatch) {
+          const n = Math.min(20, Number(factMatch[1]));
+          let f = 1; for (let i = 2; i <= n; i++) f *= i;
+          return `📐 ${n}! = 1 × 2 × ... × ${n} = **${f}**`;
+        }
+
+        // 6. Percentage e.g. "200 ning 15%"
+        const pctMatch = ql.match(/(\d+(?:\.\d+)?)\s*(?:ning|dan)?\s*(\d+(?:\.\d+)?)\s*%/);
+        if (pctMatch) {
+          const base = Number(pctMatch[1]), pct = Number(pctMatch[2]);
+          return `🧠 **Fikrlash:** ${base} ning 1 foizi ${base / 100} ga teng. Uni ${pct} ga ko‘paytiramiz:\n**${(base * pct) / 100}**`;
+        }
+
+        // 7. Square root or Arithmetic
+        const sqrtMatch = ql.match(/(?:sqrt|ildiz)\(?(\d+(?:\.\d+)?)\)?/);
+        if (sqrtMatch) {
+          const v = Number(sqrtMatch[1]);
+          return `📐 √${v} = **${Number.isInteger(Math.sqrt(v)) ? Math.sqrt(v) : Math.sqrt(v).toFixed(4)}**`;
+        }
+
+        const cleanedMath = q.replace(/×/g, '*').replace(/÷/g, '/').replace(/,/g, '.');
+        if (/^[0-9+\-*/().\s^]+$/.test(cleanedMath) && /[0-9]/.test(cleanedMath)) {
+          try {
+            const ans = Function('"use strict"; return (' + cleanedMath.replace(/\^/g, '**') + ')')();
+            if (typeof ans === 'number' && isFinite(ans)) {
+              return `📐 Hisob-kitob natijasi:\n${q} = **${ans}**`;
+            }
+          } catch (e) {}
+        }
+
+        // 8. Smart Code Generator (C++ / Python / Java) by algorithm intent!
+        if (/c\+\+|cpp|python|java|kod|dastur|algoritm/.test(combined)) {
+          const lang = /python/.test(combined) ? 'python' : /java/.test(combined) ? 'java' : 'cpp';
+          if (/tub|prime/.test(combined)) {
+            if (lang === 'python') return `🧠 **Fikrlash:** Sonning tub ekanini 2 dan √n gacha bo‘lib tekshiramiz:\n\`\`\`python\nn = int(input())\nok = n > 1 and all(n % i != 0 for i in range(2, int(n**0.5) + 1))\nprint("YES" if ok else "NO")\n\`\`\``;
+            return `🧠 **Fikrlash:** 2 dan √n gacha bo‘luvchi bormi tekshiramiz:\n\`\`\`cpp\n#include <iostream>\nusing namespace std;\nint main() {\n    long long n; cin >> n;\n    bool ok = n > 1;\n    for (long long i = 2; i * i <= n; i++)\n        if (n % i == 0) ok = false;\n    cout << (ok ? "YES" : "NO");\n}\n\`\`\``;
+          }
+          if (/faktorial|factorial/.test(combined)) {
+            if (lang === 'python') return `\`\`\`python\nn = int(input())\nf = 1\nfor i in range(2, n + 1): f *= i\nprint(f)\n\`\`\``;
+            return `\`\`\`cpp\n#include <iostream>\nusing namespace std;\nint main() {\n    int n; cin >> n;\n    long long f = 1;\n    for (int i = 2; i <= n; i++) f *= i;\n    cout << f;\n}\n\`\`\``;
+          }
+          if (/juft|toq|even|odd/.test(combined)) {
+            return `\`\`\`cpp\n#include <iostream>\nusing namespace std;\nint main() {\n    long long n; cin >> n;\n    cout << (n % 2 == 0 ? "Juft" : "Toq");\n}\n\`\`\``;
+          }
+          if (/fibon/.test(combined)) {
+            return `\`\`\`cpp\n#include <iostream>\nusing namespace std;\nint main() {\n    int n; cin >> n;\n    long long a = 0, b = 1;\n    for (int i = 0; i < n; i++) { cout << a << " "; long long c = a + b; a = b; b = c; }\n}\n\`\`\``;
+          }
+          return `⚡ **${lang.toUpperCase()} dasturlash bo‘yicha yordam:**\nMenga aniq masalani yozing (masalan: *"C++ da tub son topish"*, *"Python da faktorial"*, *"Fibonachchi ketma-ketligi"*) — to‘liq ishlaydigan kodni yozib, qadam-baqadam tushuntirib beraman!`;
+        }
+
+        // 9. Portal-aware reasoning (Schedule, User stats)
+        if (/dars|jadval|bugun|ertaga/.test(ql)) {
+          const days = (state.timetable || []).map(d => `• **${d.day}:** ${d.lessons.join(', ')}`).join('\n');
+          return `📅 **6-d sinf dars jadvali:**\n${days}`;
+        }
+        if (/mening|balim|coin|reyting|unvon/.test(ql)) {
+          const cf = getCfRankInfo(currentUser.cfRating || 900);
+          return `📊 **Sizning holatingiz (${currentUser.fullName}):**\n• Ball: **${currentUser.points || 0}**\n• Coin: **${currentUser.coins || 0} 🪙**\n• BSB / CHSB: **${currentUser.bsbScore ?? 0}/400** • **${currentUser.chsbScore ?? 0}/400**\n• CF Unvon: **${cf.title} (${currentUser.cfRating || 900})**`;
+        }
+        if (/ingliz|english|present|past|future|grammar/.test(ql)) {
+          return `🇬🇧 **Ingliz tili qoidalari:**\n- **Present Simple:** Doimiy ish (*I study every day*).\n- **Present Continuous:** Hozirgi jarayon (*I am reading now*).\n- **Past Simple:** O‘tgan zamon (*She went home*).\n- **Future Simple:** Kelasi zamon (*We will win*).`;
+        }
+        if (/salom|assalom|qalay|yaxshi/.test(ql)) {
+          return `Va alaykum assalom, **${currentUser.fullName}**! 😊 Bugun Matematika tenglamalari, C++/Python dasturlash, dars jadvali yoki boshqa qaysi mavzuda fikrlashamiz?`;
+        }
+
+        return `🧠 **Fikrlash:** "${q}" mavzusini tahlil qildim.\nAniqroq yechim olish uchun quyidagilardan birini yozib ko‘ring:\n• **Matematika:** \`x^2 - 5x + 6 = 0\`, \`2x + 6 = 14\`, \`EKUB(24, 36)\`, \`17 tub sonmi?\`, \`200 ning 15%\`\n• **Dasturlash:** \`C++ da tub son\`, \`Python da faktorial\`, \`Fibonachchi kodi\`\n• **Sinf:** \`Dars jadvali\` yoki \`Mening reytingim\`\n*(Yoki yuqoridagi **⚙️ API Kalit** tugmasi orqali Gemini API kalitini ulasangiz, 100% jonli Gemini ham ishlaydi!)*`;
+      }
+
+      function renderSinfAi(container) {
+        const plan = getUserPlan(currentUser);
+        const usage = getUsageToday(currentUser.id);
+        const usedAi = usage.ai || 0;
+        const hasKey = !!getGeminiKey();
+        const quickPrompts = [
+          'x^2 - 5x + 6 = 0',
+          'C++ da tub son topish',
+          'EKUB(24, 36)',
+          'Dars jadvali'
+        ];
+
+        container.innerHTML = `
+          <div class="max-w-4xl mx-auto bg-white/90 dark:bg-slate-900/90 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 shadow-2xl overflow-hidden flex flex-col h-[calc(100vh-11.5rem)] min-h-[520px] animate-fade-up">
+            <div class="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <span class="text-xl text-indigo-500 animate-pulse">✦</span>
+                <span class="font-extrabold text-slate-900 dark:text-white text-base tracking-tight">Sinf Portal AI</span>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${plan.badge}">
+                  ${currentUser.role === 'admin' ? 'Cheksiz' : `${usedAi} / ${plan.aiLimit}`}
+                </span>
+                ${hasKey ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Gemini Pro Ulangan</span>' : ''}
+              </div>
+              <div class="flex items-center gap-2">
+                ${currentUser.role === 'admin' ? `<button id="ai-key-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-xs font-bold">⚙️ API Kalit</button>` : ''}
+                <button id="ai-new-chat-btn" type="button" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition">+ Yangi suhbat</button>
+              </div>
+            </div>
+
+            <div id="ai-chat-box" class="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+              ${aiMessages.length === 0 ? `
+                <div class="h-full flex flex-col items-center justify-center text-center max-w-lg mx-auto space-y-5">
+                  <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white flex items-center justify-center text-2xl shadow-lg">✦</div>
+                  <div>
+                    <h2 class="text-2xl font-extrabold bg-gradient-to-r from-indigo-500 via-violet-500 to-fuchsia-500 bg-clip-text text-transparent">Salom, ${escapeHtml(currentUser.fullName)}!</h2>
+                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Tenglamalar, algoritmlar, kodlar yoki sinf haqida so‘rang — qadam-baqadam fikrlab yechaman.</p>
+                  </div>
+                  <div class="flex flex-wrap justify-center gap-2">
+                    ${quickPrompts.map(qp => `
+                      <button type="button" data-ai-quick="${escapeHtml(qp)}" class="px-3.5 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition">${escapeHtml(qp)}</button>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : aiMessages.map((m, idx) => `
+                <div class="flex ${m.role === 'user' ? 'justify-end' : 'justify-start items-start gap-3'}">
+                  ${m.role === 'ai' ? '<div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white flex items-center justify-center text-sm shrink-0 mt-0.5">✦</div>' : ''}
+                  <div class="max-w-[85%] space-y-1.5">
+                    <div class="rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${m.role === 'user' ? 'bg-indigo-600 text-white rounded-br-sm shadow-sm' : 'bg-slate-50 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 rounded-tl-sm border border-slate-200/80 dark:border-slate-700'}">${formatAiHtml(m.text)}</div>
+                    ${m.role === 'ai' ? `<button type="button" data-ai-copy="${idx}" class="text-[11px] font-semibold text-slate-400 hover:text-indigo-500 pl-1">📋 Nusxalash</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+              ${aiIsTyping ? `
+                <div class="flex justify-start items-center gap-3">
+                  <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white flex items-center justify-center text-sm animate-spin">✦</div>
+                  <div class="px-4 py-2.5 rounded-2xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-500">Fikrlayapti...</div>
+                </div>
+              ` : ''}
+            </div>
+
+            <form id="ai-chat-form" class="p-4 border-t border-slate-100 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70">
+              <div class="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 rounded-full px-4 py-2 border border-slate-200 dark:border-slate-700 focus-within:ring-2 focus-within:ring-indigo-500">
+                <input id="ai-chat-input" type="text" required placeholder="Sinf Portal AI dan so‘rang..."
+                  class="flex-1 bg-transparent text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none" />
+                <button type="submit" class="w-9 h-9 rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:opacity-90 text-white flex items-center justify-center shadow transition shrink-0">
+                  <i data-lucide="arrow-up" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </form>
+          </div>
+        `;
+
+        const box = document.getElementById('ai-chat-box');
+        if (box) box.scrollTop = box.scrollHeight;
+
+        const sendAiPrompt = async (txt) => {
+          if (!txt || aiIsTyping) return;
+          if (!consumeDailyLimit('ai')) return;
+          aiMessages.push({ role: 'user', text: txt });
+          aiIsTyping = true;
+          renderSinfAi(container);
+          if (window.lucide) lucide.createIcons();
+
+          const reply = await generateSmartAiReply(txt);
+          aiIsTyping = false;
+          aiMessages.push({ role: 'ai', text: reply });
+          renderSinfAi(container);
+          if (window.lucide) lucide.createIcons();
+        };
+
+        document.getElementById('ai-key-btn')?.addEventListener('click', () => {
+          openModal('Gemini API Kalitini ulash (Ixtiyoriy)', `
+            <form id="ai-key-form" class="space-y-3">
+              <p class="text-xs text-slate-500">Google AI Studio dan bepul Gemini API kalitini qo‘ysangiz, AI 100% jonli Gemini bo‘lib ishlaydi:</p>
+              <input id="ai-key-inp" type="password" value="${escapeHtml(getGeminiKey())}" placeholder="AIza..." class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-xs font-mono" />
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Saqlash</button>
+            </form>
+          `);
+          document.getElementById('ai-key-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            try { localStorage.setItem(GEMINI_KEY_STORAGE, document.getElementById('ai-key-inp').value.trim()); } catch (err) {}
+            closeModal(); renderActiveTab();
+            showToast('API kalit saqlandi!', 'success');
+          });
+        });
+
+        document.getElementById('ai-new-chat-btn')?.addEventListener('click', () => {
+          aiMessages = []; aiIsTyping = false; renderSinfAi(container);
+          if (window.lucide) lucide.createIcons();
+        });
+        container.querySelectorAll('[data-ai-quick]').forEach(btn => {
+          btn.addEventListener('click', () => sendAiPrompt(btn.getAttribute('data-ai-quick')));
+        });
+        container.querySelectorAll('[data-ai-copy]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const m = aiMessages[Number(btn.getAttribute('data-ai-copy'))];
+            if (!m) return;
+            navigator.clipboard?.writeText(m.text).catch(() => {});
+            showToast('Javob nusxalandi!', 'success');
+          });
+        });
+        document.getElementById('ai-chat-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const inp = document.getElementById('ai-chat-input');
+          sendAiPrompt(inp.value.trim());
+        });
+      }
+
+      // 5M. KUTUBXONA (Tarifga qarab 25% / 50% / 60% / 100% o'qish — Founder yuklaydi)
+      function renderKutubxona(container) {
+        const isAdmin = currentUser.role === 'admin';
+        const plan = getUserPlan(currentUser);
+        const books = state.libraryBooks || [];
+
+        container.innerHTML = `
+          <div class="space-y-6 animate-fade-up">
+            <div class="bg-white/85 dark:bg-slate-900/80 wow-glass p-5 rounded-3xl border border-slate-200/80 dark:border-slate-800/80 shadow-lg flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">📚 6-d Kutubxona</h2>
+                <p class="text-xs text-slate-500 mt-0.5">Sizning tarifingiz (${escapeHtml(plan.name)}): kitoblarning <strong>${plan.libraryPct}%</strong> qismini o‘qish ochiq</p>
+              </div>
+              ${isAdmin ? `<button id="lib-add-btn" type="button" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow">+ Kitob yuklash</button>` : ''}
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              ${books.map(bk => `
+                <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-5 shadow-lg flex flex-col justify-between gap-4">
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <span class="text-3xl">${escapeHtml(bk.emoji || '📖')}</span>
+                      <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-300 text-[11px] font-bold">${escapeHtml(bk.category)}</span>
+                    </div>
+                    <h3 class="font-bold text-slate-900 dark:text-white text-base">${escapeHtml(bk.title)}</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(bk.author)}</p>
+                  </div>
+                  <div class="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <button type="button" data-read-book="${bk.id}" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">O‘qish (${plan.libraryPct}%)</button>
+                    ${isAdmin ? `<button type="button" data-del-book="${bk.id}" class="text-rose-500 text-xs">🗑️</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+
+        container.querySelectorAll('[data-read-book]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const bk = books.find(b => b.id === btn.getAttribute('data-read-book'));
+            if (!bk) return;
+            const hasPdf = !!(bk.pdfData || bk.pdfUrl);
+            const pdfSrc = bk.pdfData || bk.pdfUrl || '';
+            const fullText = bk.content || '';
+            const allowedLen = Math.max(40, Math.floor(fullText.length * (plan.libraryPct / 100)));
+            const visibleText = plan.libraryPct >= 100 ? fullText : fullText.slice(0, allowedLen) + '...';
+
+            openModal(`${bk.title} (${plan.libraryPct}%)`, `
+              <div class="space-y-4">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                  <div class="text-xs text-slate-500 font-semibold">Muallif: ${escapeHtml(bk.author)} ${hasPdf ? '• 📄 PDF Kitob' : ''}</div>
+                  ${(hasPdf && plan.libraryPct >= 100) ? `<a href="${escapeHtml(pdfSrc)}" download="${escapeHtml(bk.title)}.pdf" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">📥 PDF yuklab olish</a>` : ''}
+                </div>
+                ${hasPdf ? `
+                  <div class="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
+                    <iframe src="${escapeHtml(pdfSrc)}" class="w-full ${plan.libraryPct >= 100 ? 'h-[460px]' : 'h-64'}" title="${escapeHtml(bk.title)}"></iframe>
+                  </div>
+                ` : `
+                  <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm leading-relaxed whitespace-pre-wrap text-slate-800 dark:text-slate-200 max-h-80 overflow-y-auto">${escapeHtml(visibleText)}</div>
+                `}
+                ${plan.libraryPct < 100 ? `
+                  <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 font-semibold">
+                    🔒 Kitobning qolgan qismini (${100 - plan.libraryPct}%) va to‘liq PDF yuklab olishni ochish uchun Obunalar bo‘limidan <strong>Ultra (100%)</strong> tarifini faollashtiring!
+                  </div>
+                ` : ''}
+              </div>
+            `, 'max-w-2xl');
+          });
+        });
+
+        if (isAdmin) {
+          document.getElementById('lib-add-btn')?.addEventListener('click', () => {
+            openModal('Kutubxonaga PDF yoki matnli kitob yuklash', `
+              <form id="lib-add-form" class="space-y-3">
+                <input id="bk-title" type="text" required placeholder="Kitob nomi" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+                <div class="grid grid-cols-2 gap-2">
+                  <input id="bk-author" type="text" required placeholder="Muallif" class="px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+                  <input id="bk-cat" type="text" required placeholder="Fan / Bo‘lim" class="px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+                </div>
+                <div class="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 space-y-1.5">
+                  <label class="block text-xs font-bold text-indigo-700 dark:text-indigo-300">📄 Qurilmadan PDF fayl tanlang:</label>
+                  <input id="bk-pdf-file" type="file" accept="application/pdf,.pdf" class="w-full text-xs text-slate-600 dark:text-slate-300" />
+                  <div id="bk-pdf-status" class="text-[11px] text-emerald-600 font-semibold hidden"></div>
+                </div>
+                <textarea id="bk-content" rows="3" placeholder="Yoki qisqacha matn / tavsif kiriting (ixtiyoriy)..." class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-xs"></textarea>
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Yuklash</button>
+              </form>
+            `);
+
+            let uploadedPdfData = '';
+            document.getElementById('bk-pdf-file').addEventListener('change', (ev) => {
+              const f = ev.target.files?.[0];
+              if (!f) return;
+              const reader = new FileReader();
+              reader.onload = (re) => {
+                uploadedPdfData = re.target.result;
+                const st = document.getElementById('bk-pdf-status');
+                if (st) { st.textContent = `✓ PDF yuklandi: ${f.name}`; st.classList.remove('hidden'); }
+              };
+              reader.readAsDataURL(f);
+            });
+
+            document.getElementById('lib-add-form').addEventListener('submit', (e) => {
+              e.preventDefault();
+              const txt = document.getElementById('bk-content').value.trim();
+              if (!uploadedPdfData && !txt) {
+                showToast('PDF fayl tanlang yoki kitob matnini kiriting!', 'error');
+                return;
+              }
+              state.libraryBooks.unshift({
+                id: 'bk_' + Date.now(),
+                title: document.getElementById('bk-title').value.trim(),
+                author: document.getElementById('bk-author').value.trim(),
+                category: document.getElementById('bk-cat').value.trim(),
+                emoji: uploadedPdfData ? '📄' : '📘',
+                pdfData: uploadedPdfData,
+                content: txt
+              });
+              saveState(); closeModal(); renderActiveTab();
+              showToast('Yangi kitob kutubxonaga yuklandi!', 'success');
+            });
+          });
+          document.querySelectorAll('[data-del-book]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              state.libraryBooks = state.libraryBooks.filter(b => b.id !== btn.getAttribute('data-del-book'));
+              saveState(); renderActiveTab();
+            });
+          });
+        }
+      }
+
+      // 5N. OBUNALAR (Google AI Plus / Pro / Ultra uslubida)
+      function renderObunalar(container) {
+        const myPlan = getUserPlan(currentUser);
+        const cards = [
+          {
+            id: 'plus',
+            prefix: 'Sinf Portal',
+            tier: 'Plus',
+            title: 'Sinf Portal Plus',
+            pill: '🪙 +10 coin/kun • 📚 50% Kutubxona',
+            price: 'UZS 10,000',
+            per: '/oy',
+            yearPrice: '100,000 so‘m / yiliga',
+            highlight: false,
+            subGroupTitle: 'Kundalik dars va o‘yinlar uchun',
+            perks: [
+              { t: 'Sinf Portal AI (50 xabar/kun)', d: 'Tushunmagan savollar va misollarni AI dan so‘rash limiti oshiriladi.' },
+              { t: 'Kuniga +10 coin va 5x o‘yinlar', d: 'Har kuni +10 coin, Arcade 5 marta va Battle 5 marta o‘ynash.' },
+              { t: 'Kutubxona (50%) va 2 ta Kurs', d: 'Kitoblarning 50% qismini o‘qish va 2 ta xohlagan kursni tanlash.' }
+            ]
+          },
+          {
+            id: 'pro',
+            prefix: 'Sinf Portali',
+            tier: 'Pro',
+            title: 'Sinf Portali Pro',
+            pill: '🪙 +15 coin/kun • 📚 60% Kutubxona',
+            price: 'UZS 25,000',
+            per: '/oy',
+            yearPrice: '250,000 so‘m / yiliga',
+            highlight: true,
+            subGroupTitle: 'Faol o‘quvchilar va olimpiadachilar uchun',
+            perks: [
+              { t: 'Sinf Portal AI (100 xabar/kun)', d: 'AI bilan kuniga 100 tagacha kengaytirilgan muloqot.' },
+              { t: 'Kuniga +15 coin va 10x o‘yinlar', d: 'Arcade 10 marta va Battle 10 marta o‘ynash imkoniyati.' },
+              { t: 'Kutubxona (60%) va 3 ta Kurs', d: 'Kitoblarning 60% qismini o‘qish va 3 ta xohlagan kursni ochish.' }
+            ]
+          },
+          {
+            id: 'ultra',
+            prefix: 'Sinf Portal',
+            tier: 'Ultra',
+            title: 'Sinf Portal Ultra',
+            pill: '🪙 +50 coin/kun • 📚 100% To‘liq',
+            price: 'UZS 50,000',
+            per: '/oy',
+            yearPrice: '500,000 so‘m / yiliga',
+            highlight: false,
+            subGroupTitle: 'Dasturchilar va sinf yetakchilari uchun',
+            perks: [
+              { t: 'Sinf Portal AI (500 xabar/kun)', d: 'Chegarasizga yaqin 500 ta AI xabari va tezkor yordam.' },
+              { t: 'CP Codex & Masalalar qo‘shish', d: 'CP Codex bo‘limini ochish va Masalalarga yangi savollar qo‘shish.' },
+              { t: 'Kuniga +50 coin, 100x o‘yin & 100% Kitob', d: 'Arcade 100x, Battle 100x, barcha kurslar va 100% PDF kutubxona.' }
+            ]
+          }
+        ];
+
+        container.innerHTML = `
+          <div class="space-y-5 animate-fade-up">
+            <div class="bg-[#131314] text-white rounded-3xl border border-slate-800 shadow-2xl overflow-hidden">
+              <div class="px-6 py-4 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-2 bg-[#1a1b1e]">
+                <div class="text-sm font-bold text-slate-200">
+                  Joriy tarifingiz: <span class="text-[#8ab4f8]">${escapeHtml(myPlan.name)}</span>
+                </div>
+                <span class="text-xs text-slate-400">1 oylik yoki 1 yillik obunalar • Founder orqali faollashtiriladi</span>
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-800">
+                ${cards.map(c => `
+                  <div class="p-6 sm:p-7 flex flex-col justify-between ${c.highlight ? 'ring-1 ring-[#8ab4f8]/60 bg-[#17191d]' : 'bg-[#131314]'}">
+                    <div class="space-y-5">
+                      <div>
+                        <h3 class="text-xl font-bold text-white tracking-tight">
+                          ${c.prefix} <span class="text-[#8ab4f8]">${c.tier}</span>
+                        </h3>
+                        <div class="inline-flex items-center gap-1.5 mt-2.5 px-3 py-1 rounded-full bg-[#242629] border border-slate-700/80 text-[11px] font-semibold text-slate-200">
+                          ${c.pill}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div class="flex items-baseline gap-1">
+                          <span class="text-3xl font-extrabold text-white tracking-tight">${c.price}</span>
+                          <span class="text-sm font-semibold text-slate-400">${c.per}</span>
+                        </div>
+                        <div class="text-xs text-slate-400 mt-1">${c.yearPrice}</div>
+                      </div>
+
+                      <button type="button" data-buy-sub="${c.id}"
+                        class="w-full py-2.5 px-5 rounded-full bg-[#a8c7fa] hover:bg-[#8ab4f8] active:scale-[0.99] text-[#041e49] font-bold text-sm transition shadow-md">
+                        ${myPlan.id === c.id ? `${c.title} (Faol ✓)` : `${c.title} ni olish`}
+                      </button>
+
+                      <div class="pt-2 space-y-4">
+                        <div class="flex items-center gap-2 text-sm font-bold text-white">
+                          <span class="text-[#8ab4f8] text-base">✦</span>
+                          <span>Sinf Portal</span>
+                        </div>
+                        <div class="space-y-3.5">
+                          ${c.perks.map(p => `
+                            <div class="flex items-start gap-2.5">
+                              <span class="text-slate-300 text-xs mt-0.5">✓</span>
+                              <div>
+                                <div class="text-xs font-bold text-white">${p.t}</div>
+                                <div class="text-[11px] text-slate-400 leading-relaxed mt-0.5">${p.d}</div>
+                              </div>
+                            </div>
+                          `).join('')}
+                        </div>
+                        <div class="pt-3 border-t border-slate-800 text-xs font-bold text-slate-300">
+                          ${c.subGroupTitle}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+
+        container.querySelectorAll('[data-buy-sub]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const planId = btn.getAttribute('data-buy-sub');
+            const card = cards.find(x => x.id === planId);
+            if (!card) return;
+            openModal(`${card.title} — Sotib olish`, `
+              <form id="sub-buy-form" class="space-y-3">
+                <p class="text-xs text-slate-500">So‘rovingiz Founder’ning Telegramiga yuboriladi va to‘lovdan so‘ng obuna yoqib beriladi:</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <input id="sb-first" type="text" required placeholder="Ism" class="px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+                  <input id="sb-last" type="text" required placeholder="Familiya" class="px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+                </div>
+                <input id="sb-login" type="text" required value="${escapeHtml(currentUser.login)}" placeholder="Login" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+                <input id="sb-pass" type="text" required placeholder="Parol" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+                <select id="sb-dur" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm font-bold">
+                  <option value="1 oylik">1 oylik (${card.price}${card.per})</option>
+                  <option value="1 yillik">1 yillik (${card.yearPrice})</option>
+                </select>
+                <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">Telegramga so‘rov yuborish</button>
+              </form>
+            `);
+            document.getElementById('sub-buy-form').addEventListener('submit', async (e) => {
+              e.preventDefault();
+              const fn = document.getElementById('sb-first').value.trim();
+              const ln = document.getElementById('sb-last').value.trim();
+              const lg = document.getElementById('sb-login').value.trim();
+              const pw = document.getElementById('sb-pass').value;
+              const dur = document.getElementById('sb-dur').value;
+              const msg = `💎 <b>Yangi Obuna So‘rovi!</b>\n\n📦 <b>Tarif:</b> ${card.title} (${dur})\n👤 <b>Ism Familiya:</b> ${escapeHtml(fn)} ${escapeHtml(ln)}\n🔑 <b>Login:</b> ${escapeHtml(lg)}\n🔒 <b>Parol:</b> ${escapeHtml(pw)}`;
+              try {
+                await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text: msg, parse_mode: 'HTML' })
+                });
+                closeModal();
+                showToast('Obuna so‘rovingiz Telegramga yuborildi!', 'success');
+              } catch (err) {
+                showToast('Telegramga yuborishda xatolik yuz berdi', 'error');
+              }
+            });
+          });
+        });
+      }
+
       // 6. BATTLE SECTION — CHESS.COM STYLE CHESS + DEEPER 2-PLY ANALYSIS
       const PIECE_UNICODE = {
         wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
@@ -5514,6 +6255,9 @@
       function executeChessMove(fromR, fromC, move) {
         const g = chessGame;
         if (g.status !== 'playing') return;
+        if (g.movesNotation.length === 0 && g.turn === 'w') {
+          if (!consumeDailyLimit('battle')) return;
+        }
 
         const moverColor = g.turn;
         const nextTurn = moverColor === 'w' ? 'b' : 'w';
@@ -5893,9 +6637,22 @@
         `;
 
         document.getElementById('start-duel-btn')?.addEventListener('click', () => {
+          if (!consumeDailyLimit('battle')) return;
           const bet = Number(document.getElementById('duel-bet-sel').value) || 10;
           if ((currentUser.coins || 0) < bet) { showToast(`Duel uchun kamida ${bet} coin kerak!`, 'error'); return; }
-          const duelQs = [...QUESTION_BANKS['Matematika'].slice(0, 3), ...QUESTION_BANKS['Informatika'].slice(0, 2)];
+          const DUEL_POOL = [
+            ...QUESTION_BANKS['Matematika'],
+            ...QUESTION_BANKS['Informatika'],
+            ...QUESTION_BANKS['Ingliz tili'],
+            ...QUESTION_BANKS['Fizika'],
+            { q: 'C++ da butun sonlar uchun qaysi tur ishlatiladi?', opts: ['string', 'int', 'bool', 'char'], ans: 1 },
+            { q: '12 × 15 = ?', opts: ['160', '175', '180', '190'], ans: 2 },
+            { q: 'O‘zbekiston poytaxti qaysi shahar?', opts: ['Samarqand', 'Buxoro', 'Toshkent', 'Xiva'], ans: 2 },
+            { q: '1 kilobayt necha baytga teng?', opts: ['100', '512', '1000', '1024'], ans: 3 },
+            { q: '2^6 nechaga teng?', opts: ['32', '64', '128', '16'], ans: 1 },
+            { q: 'C++ da sikl operatori qaysi?', opts: ['for', 'print', 'def', 'var'], ans: 0 }
+          ];
+          const duelQs = DUEL_POOL.slice().sort(() => Math.random() - 0.5).slice(0, 5);
           openModal(`⚔️ 1v1 Bilimlar Dueli (${bet} coin)`, `
             <form id="duel-quiz-form" class="space-y-3">
               ${duelQs.map((qItem, i) => `
@@ -6859,6 +7616,7 @@
                         <td class="py-3 px-4 text-right">
                           ${u.login !== 'Admin' ? `
                             <div class="inline-flex items-center gap-1.5">
+                              <button type="button" data-sub-user="${u.id}" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold">Obuna (${getUserPlan(u).id.toUpperCase()})</button>
                               <button type="button" data-toggle-admin="${u.id}" class="px-2.5 py-1 rounded-lg ${u.role === 'admin' ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300' : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 hover:bg-amber-100'} text-xs font-bold">
                                 ${u.role === 'admin' ? 'O‘quvchi qilish' : 'Admin qilish'}
                               </button>
@@ -6904,8 +7662,42 @@
                 </div>
               </div>
             </div>
+            <div class="text-right pt-2">
+              <a href="https://www.youtube.com/shorts" target="_blank" rel="noopener noreferrer" class="text-[11px] font-semibold text-slate-400 hover:text-indigo-500 transition">Chess</a>
+            </div>
           </div>
         `;
+
+        container.querySelectorAll('[data-sub-user]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const u = state.users.find(x => x.id === btn.getAttribute('data-sub-user'));
+            if (!u) return;
+            openModal(`${u.fullName} — Obunani boshqarish`, `
+              <form id="adm-sub-form" class="space-y-3">
+                <select id="adm-sub-plan" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm font-bold">
+                  <option value="free" ${getUserPlan(u).id==='free'?'selected':''}>Oddiy (Bepul)</option>
+                  <option value="plus" ${getUserPlan(u).id==='plus'?'selected':''}>Sinf Portal Plus (10.000/oy)</option>
+                  <option value="pro" ${getUserPlan(u).id==='pro'?'selected':''}>Sinf Portali Pro (25.000/oy)</option>
+                  <option value="ultra" ${getUserPlan(u).id==='ultra'?'selected':''}>Sinf Portal Ultra (50.000/oy)</option>
+                </select>
+                <select id="adm-sub-dur" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm font-bold">
+                  <option value="30">1 oylik (30 kun)</option>
+                  <option value="365">1 yillik (365 kun)</option>
+                </select>
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Saqlash</button>
+              </form>
+            `);
+            document.getElementById('adm-sub-form').addEventListener('submit', (e) => {
+              e.preventDefault();
+              const plan = document.getElementById('adm-sub-plan').value;
+              const days = Number(document.getElementById('adm-sub-dur').value) || 30;
+              u.subscription = plan === 'free' ? null : { plan, days, expiresAt: Date.now() + days * 86400000 };
+              pushNotification(u.id, `👑 Sizga ${SUB_PLANS[plan].name} (${days===365?'1 yillik':'1 oylik'}) obunasi yoqildi!`);
+              saveState(); closeModal(); renderActiveTab();
+              showToast(`${u.fullName}ga ${SUB_PLANS[plan].name} yoqildi!`, 'success');
+            });
+          });
+        });
 
         document.getElementById('admin-add-user-btn')?.addEventListener('click', openAddUserModal);
         document.querySelectorAll('[data-toggle-admin]').forEach(btn => {

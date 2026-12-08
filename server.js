@@ -14,7 +14,7 @@ const INDEX_HTML = fs.existsSync(path.join(PUBLIC_DIR, 'index.html'))
   ? path.join(PUBLIC_DIR, 'index.html')
   : path.join(__dirname, 'index.html');
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '50mb' }));
 app.use(express.static(PUBLIC_DIR));
 app.use(express.static(__dirname));
 
