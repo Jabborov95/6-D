@@ -23,7 +23,7 @@ const onlineUsers = new Map(); // userId -> lastSeenMs
 let onlineChessRooms = {}; // roomId -> roomState
 
 function getOnlineIds() {
-  const cutoff = Date.now() - 18000;
+  const cutoff = Date.now() - 25000;
   const ids = [];
   for (const [uid, ts] of onlineUsers.entries()) {
     if (ts >= cutoff) ids.push(uid);
@@ -46,6 +46,18 @@ function broadcastEvent(payload) {
   sseClients = sseClients.filter(res => {
     try { res.write(dataStr); return true; } catch (e) { return false; }
   });
+}
+
+function mergeMessageArrays(existingArr = [], incomingArr = [], deletedIds = []) {
+  const delSet = new Set(Array.isArray(deletedIds) ? deletedIds : []);
+  const map = new Map();
+  for (const m of existingArr) {
+    if (m && m.id && !delSet.has(m.id)) map.set(m.id, m);
+  }
+  for (const m of incomingArr) {
+    if (m && m.id && !delSet.has(m.id)) map.set(m.id, m);
+  }
+  return Array.from(map.values()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
 }
 
 app.get('/api/events', (req, res) => {
@@ -74,17 +86,63 @@ app.post('/api/state', (req, res) => {
   try {
     const incoming = req.body || {};
     const existing = readState();
-    if (existing && Array.isArray(existing.chatMessages) && Array.isArray(incoming.chatMessages) && !incoming._forceClearChat) {
-      const ids = new Set(incoming.chatMessages.map(m => m.id));
-      for (const m of existing.chatMessages) {
-        if (!ids.has(m.id)) incoming.chatMessages.push(m);
+
+    const forceClearChat = Boolean(incoming._forceClearChat);
+    const deletedChatIds = Array.isArray(incoming._deletedChatIds) ? incoming._deletedChatIds : [];
+    const forceClearDmKey = incoming._forceClearDmKey || null;
+    const deletedDmIds = Array.isArray(incoming._deletedDmIds) ? incoming._deletedDmIds : [];
+    const forceResetViktorina = Boolean(incoming._forceResetViktorina);
+
+    if (existing) {
+      if (!forceClearChat && Array.isArray(existing.chatMessages) && Array.isArray(incoming.chatMessages)) {
+        incoming.chatMessages = mergeMessageArrays(existing.chatMessages, incoming.chatMessages, deletedChatIds);
       }
-      incoming.chatMessages.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      // Preserve offline/server 1v1 privateChats!
+      const mergedPrivate = {};
+      const existingPrivate = existing.privateChats && typeof existing.privateChats === 'object' ? existing.privateChats : {};
+      const incomingPrivate = incoming.privateChats && typeof incoming.privateChats === 'object' ? incoming.privateChats : {};
+      const allKeys = new Set([...Object.keys(existingPrivate), ...Object.keys(incomingPrivate)]);
+      for (const k of allKeys) {
+        if (forceClearDmKey === k) {
+          mergedPrivate[k] = [];
+        } else {
+          mergedPrivate[k] = mergeMessageArrays(existingPrivate[k] || [], incomingPrivate[k] || [], deletedDmIds);
+        }
+      }
+      incoming.privateChats = mergedPrivate;
+
+      // Merge viktorinaPlayed
+      if (!forceResetViktorina) {
+        incoming.viktorinaPlayed = {
+          ...(existing.viktorinaPlayed || {}),
+          ...(incoming.viktorinaPlayed || {})
+        };
+      }
+
+      // Merge notifications
+      if (Array.isArray(existing.notifications) || Array.isArray(incoming.notifications)) {
+        const nMap = new Map();
+        for (const n of (existing.notifications || [])) if (n && n.id) nMap.set(n.id, n);
+        for (const n of (incoming.notifications || [])) if (n && n.id) nMap.set(n.id, n);
+        incoming.notifications = Array.from(nMap.values()).slice(0, 60);
+      }
     }
+
     delete incoming._forceClearChat;
+    delete incoming._deletedChatIds;
+    delete incoming._forceClearDmKey;
+    delete incoming._deletedDmIds;
+    delete incoming._forceResetViktorina;
+
     incoming._updatedAt = Date.now();
     writeState(incoming);
-    broadcastEvent({ type: 'state', _updatedAt: incoming._updatedAt, chatMessages: incoming.chatMessages, onlineIds: getOnlineIds() });
+    broadcastEvent({
+      type: 'state',
+      _updatedAt: incoming._updatedAt,
+      chatMessages: incoming.chatMessages,
+      privateChats: incoming.privateChats,
+      onlineIds: getOnlineIds()
+    });
     return res.json({ ok: true, _updatedAt: incoming._updatedAt });
   } catch (err) {
     return res.status(500).json({ error: 'State saqlashda xatolik' });
@@ -97,8 +155,14 @@ app.post('/api/chat', (req, res) => {
     const msg = req.body;
     let current = readState();
     if (!current) current = { chatMessages: [] };
+    if (Array.isArray(current.users) && msg && msg.userId) {
+      const sender = current.users.find(u => u.id === msg.userId);
+      if (sender && sender.chatMuted) {
+        return res.status(403).json({ error: 'Chatda yozish cheklangan' });
+      }
+    }
     if (!Array.isArray(current.chatMessages)) current.chatMessages = [];
-    if (!current.chatMessages.some(m => m.id === msg.id)) current.chatMessages.push(msg);
+    if (msg && msg.id && !current.chatMessages.some(m => m.id === msg.id)) current.chatMessages.push(msg);
     current._updatedAt = Date.now();
     writeState(current);
     broadcastEvent({ type: 'chat', _updatedAt: current._updatedAt, chatMessages: current.chatMessages });
@@ -144,6 +208,12 @@ app.post('/api/dm', (req, res) => {
     if (!pairKey || !msg) return res.status(400).json({ error: 'Invalid DM' });
     let current = readState();
     if (!current) current = { privateChats: {} };
+    if (Array.isArray(current.users) && msg.fromId) {
+      const sender = current.users.find(u => u.id === msg.fromId);
+      if (sender && sender.chatMuted) {
+        return res.status(403).json({ error: 'Chatda yozish cheklangan' });
+      }
+    }
     if (!current.privateChats) current.privateChats = {};
     if (!Array.isArray(current.privateChats[pairKey])) current.privateChats[pairKey] = [];
     if (!current.privateChats[pairKey].some(m => m.id === msg.id)) {
@@ -155,6 +225,27 @@ app.post('/api/dm', (req, res) => {
     return res.json({ ok: true, messages: current.privateChats[pairKey] });
   } catch (err) {
     return res.status(500).json({ error: 'DM saqlashda xatolik' });
+  }
+});
+
+app.post('/api/dm/manage', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const { pairKey, msgId, clearAll } = req.body || {};
+    if (!pairKey) return res.status(400).json({ error: 'Invalid pairKey' });
+    let current = readState();
+    if (!current || !current.privateChats) return res.json({ ok: true, messages: [] });
+    if (clearAll) {
+      current.privateChats[pairKey] = [];
+    } else if (msgId && Array.isArray(current.privateChats[pairKey])) {
+      current.privateChats[pairKey] = current.privateChats[pairKey].filter(m => m.id !== msgId);
+    }
+    current._updatedAt = Date.now();
+    writeState(current);
+    broadcastEvent({ type: 'dm', pairKey, messages: current.privateChats[pairKey] || [], _updatedAt: current._updatedAt });
+    return res.json({ ok: true, messages: current.privateChats[pairKey] || [] });
+  } catch (err) {
+    return res.status(500).json({ error: 'DM boshqarishda xatolik' });
   }
 });
 

@@ -783,6 +783,8 @@
         galleryPosts: [],
         notifications: [],
         privateChats: {},
+        viktorinaPlayed: {},
+        dmReadCounts: {},
         libraryBooks: [
           {
             id: 'bk1',
@@ -875,6 +877,8 @@
               galleryPosts: Array.isArray(parsed.galleryPosts) ? parsed.galleryPosts : [],
               notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
               privateChats: parsed.privateChats || {},
+              viktorinaPlayed: parsed.viktorinaPlayed || {},
+              dmReadCounts: parsed.dmReadCounts || {},
               auctions: Array.isArray(parsed.auctions) ? parsed.auctions : DEFAULT_STATE.auctions,
               newsPosts: Array.isArray(parsed.newsPosts) && parsed.newsPosts.length ? parsed.newsPosts : DEFAULT_STATE.newsPosts,
               libraryBooks: Array.isArray(parsed.libraryBooks) && parsed.libraryBooks.length ? parsed.libraryBooks : DEFAULT_STATE.libraryBooks,
@@ -887,147 +891,229 @@
         return JSON.parse(JSON.stringify(DEFAULT_STATE));
       }
 
-      function saveState() {
+      const IS_HTTP = location.protocol === 'http:' || location.protocol === 'https:';
+      let statePostTimer = null;
+      let pendingStateFlags = {};
+      let sseSource = null;
+      let presenceTimer = null;
+      let pollStateTimer = null;
+
+      function getUnreadDmCountForPeer(peerId) {
+        if (!currentUser || !state.privateChats) return 0;
+        const k = getDmKey(currentUser.id, peerId);
+        const msgs = state.privateChats[k] || [];
+        const readMap = (state.dmReadCounts && state.dmReadCounts[currentUser.id]) || {};
+        const seen = Number(readMap[k] || 0);
+        const incoming = msgs.filter(m => (m.fromId || m.userId) === peerId).length;
+        return Math.max(0, incoming - seen);
+      }
+
+      function getTotalUnreadDmCount() {
+        if (!currentUser) return 0;
+        return state.users.filter(u => u.id !== currentUser.id).reduce((sum, u) => sum + getUnreadDmCountForPeer(u.id), 0);
+      }
+
+      function markDmRead(peerId) {
+        if (!currentUser || !peerId) return;
+        const k = getDmKey(currentUser.id, peerId);
+        const msgs = (state.privateChats && state.privateChats[k]) || [];
+        const incoming = msgs.filter(m => (m.fromId || m.userId) === peerId).length;
+        if (!state.dmReadCounts) state.dmReadCounts = {};
+        if (!state.dmReadCounts[currentUser.id]) state.dmReadCounts[currentUser.id] = {};
+        if (state.dmReadCounts[currentUser.id][k] !== incoming) {
+          state.dmReadCounts[currentUser.id][k] = incoming;
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+        }
+      }
+
+      function saveState(opts = {}) {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) {
           console.warn('localStorage save error:', e);
           showToast('Xotira to‘lgan bo‘lishi mumkin, kichikroq rasm tanlang', 'warning');
         }
-        if (location.protocol === 'http:' || location.protocol === 'https:') {
-          fetch('/api/state', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(state)
-          }).catch(() => {});
+        if (IS_HTTP) {
+          Object.assign(pendingStateFlags, opts || {});
+          clearTimeout(statePostTimer);
+          statePostTimer = setTimeout(() => {
+            const payload = { ...state, ...pendingStateFlags };
+            pendingStateFlags = {};
+            fetch('/api/state', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            }).catch(() => {});
+          }, 150);
         }
       }
 
-      let lastServerSig = '';
+      function mergeServerState(srv) {
+        if (!srv || typeof srv !== 'object') return false;
+        let changed = false;
 
-      function applyIncomingChat(newMessages) {
-        if (!Array.isArray(newMessages)) return;
-        const oldLen = state.chatMessages ? state.chatMessages.length : 0;
-        const oldLastId = oldLen ? state.chatMessages[oldLen - 1].id : '';
-        const newLastId = newMessages.length ? newMessages[newMessages.length - 1].id : '';
-        if (newMessages.length === oldLen && oldLastId === newLastId) return;
+        if (Array.isArray(srv._onlineIds)) {
+          onlineUserIds = srv._onlineIds;
+        }
 
-        state.chatMessages = newMessages;
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
-        if (currentUser && activeTab === 'chat') {
-          const inp = document.getElementById('chat-input');
-          const draft = inp ? inp.value : '';
-          const hadFocus = document.activeElement === inp;
-          renderChat(document.getElementById('main-content'));
-          if (window.lucide) lucide.createIcons();
-          const newInp = document.getElementById('chat-input');
-          if (newInp) {
-            newInp.value = draft;
-            if (hadFocus) newInp.focus();
+        if (Array.isArray(srv.chatMessages)) {
+          const map = new Map();
+          for (const m of (state.chatMessages || [])) if (m && m.id) map.set(m.id, m);
+          for (const m of srv.chatMessages) {
+            if (m && m.id && !map.has(m.id)) { map.set(m.id, m); changed = true; }
+          }
+          if (changed || srv.chatMessages.length !== (state.chatMessages || []).length) {
+            state.chatMessages = Array.from(map.values()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+            changed = true;
           }
         }
-      }
 
-      function syncFromServer() {
-        if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
-        fetch('/api/state?t=' + Date.now(), { cache: 'no-store' })
-          .then(r => r.ok ? r.json() : null)
-          .then(serverData => {
-            if (serverData && Array.isArray(serverData.users) && serverData.users.length) {
-              const sig = (serverData._updatedAt || 0) + '_' + (serverData.chatMessages ? serverData.chatMessages.length : 0);
-              if (sig !== lastServerSig) {
-                lastServerSig = sig;
-                const oldMsgs = state.chatMessages || [];
-                if (Array.isArray(serverData._onlineIds)) onlineUserIds = serverData._onlineIds;
-                state = serverData;
-                try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
-                if (currentUser) {
-                  syncCurrentUser();
-                  updateHeader();
-                  const newMsgs = state.chatMessages || [];
-                  const oldLast = oldMsgs.length ? oldMsgs[oldMsgs.length - 1].id : '';
-                  const newLast = newMsgs.length ? newMsgs[newMsgs.length - 1].id : '';
-                  if (activeTab === 'chat' && (newMsgs.length !== oldMsgs.length || oldLast !== newLast)) {
-                    const inp = document.getElementById('chat-input');
-                    const draft = inp ? inp.value : '';
-                    const hadFocus = document.activeElement === inp;
-                    renderChat(document.getElementById('main-content'));
-                    if (window.lucide) lucide.createIcons();
-                    const newInp = document.getElementById('chat-input');
-                    if (newInp) {
-                      newInp.value = draft;
-                      if (hadFocus) newInp.focus();
-                    }
-                  }
-                }
+        if (srv.privateChats && typeof srv.privateChats === 'object') {
+          if (!state.privateChats) state.privateChats = {};
+          for (const [k, srvMsgs] of Object.entries(srv.privateChats)) {
+            if (!Array.isArray(srvMsgs)) continue;
+            const localMsgs = Array.isArray(state.privateChats[k]) ? state.privateChats[k] : [];
+            const map = new Map();
+            for (const m of localMsgs) if (m && m.id) map.set(m.id, m);
+            let kChanged = false;
+            for (const m of srvMsgs) {
+              if (m && m.id && !map.has(m.id)) {
+                map.set(m.id, m);
+                kChanged = true;
+                changed = true;
               }
-            } else {
-              saveState();
             }
-          })
-          .catch(() => {});
+            if (kChanged) {
+              state.privateChats[k] = Array.from(map.values()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+            }
+          }
+        }
+
+        if (srv.viktorinaPlayed && typeof srv.viktorinaPlayed === 'object') {
+          state.viktorinaPlayed = { ...srv.viktorinaPlayed, ...(state.viktorinaPlayed || {}) };
+        }
+
+        if (Array.isArray(srv.notifications)) {
+          const nMap = new Map();
+          for (const n of (state.notifications || [])) if (n && n.id) nMap.set(n.id, n);
+          for (const n of srv.notifications) if (n && n.id && !nMap.has(n.id)) { nMap.set(n.id, n); changed = true; }
+          state.notifications = Array.from(nMap.values()).slice(0, 60);
+        }
+
+        if (Array.isArray(srv.users)) {
+          for (const su of srv.users) {
+            const lu = state.users.find(u => u.id === su.id);
+            if (!lu) {
+              state.users.push(su);
+              changed = true;
+            } else {
+              if (Boolean(lu.chatMuted) !== Boolean(su.chatMuted)) {
+                lu.chatMuted = Boolean(su.chatMuted);
+                changed = true;
+              }
+              if (su.subscription && JSON.stringify(lu.subscription) !== JSON.stringify(su.subscription)) {
+                lu.subscription = su.subscription;
+                changed = true;
+              }
+            }
+          }
+        }
+
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+        return changed;
       }
 
-      if (location.protocol === 'http:' || location.protocol === 'https:') {
+      function refreshChatViewPreservingInput() {
+        if (activeTab === 'chat') {
+          const inp = document.getElementById('chat-input');
+          const val = inp ? inp.value : '';
+          const hadFocus = inp && document.activeElement === inp;
+          renderActiveTab();
+          const newInp = document.getElementById('chat-input');
+          if (newInp && val) newInp.value = val;
+          if (newInp && hadFocus) newInp.focus();
+        } else {
+          renderNav();
+        }
+      }
+
+      async function syncFromServer() {
+        if (!IS_HTTP) return;
+        try {
+          const res = await fetch('/api/state?t=' + Date.now(), { cache: 'no-store' });
+          if (!res.ok) return;
+          const srv = await res.json();
+          if (srv) {
+            const changed = mergeServerState(srv);
+            if (currentUser) {
+              updateHeader();
+              if (changed) refreshChatViewPreservingInput();
+            }
+          } else if (currentUser) {
+            saveState();
+          }
+        } catch (e) {}
+      }
+
+      function initRealtimeSync() {
+        if (!IS_HTTP || !currentUser) return;
         syncFromServer();
-        setInterval(syncFromServer, 2000);
-        const sendPresence = (off = false) => {
+
+        const sendPresence = (offline = false) => {
           if (!currentUser) return;
           fetch('/api/presence', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: currentUser.id, offline: off })
+            body: JSON.stringify({ userId: currentUser.id, offline })
+          }).then(r => r.ok ? r.json() : null).then(d => {
+            if (d && Array.isArray(d.onlineIds)) onlineUserIds = d.onlineIds;
           }).catch(() => {});
         };
-        setInterval(() => sendPresence(false), 5000);
-        window.addEventListener('beforeunload', () => sendPresence(true));
+        sendPresence(false);
+        clearInterval(presenceTimer);
+        presenceTimer = setInterval(() => sendPresence(false), 10000);
+
+        clearInterval(pollStateTimer);
+        pollStateTimer = setInterval(syncFromServer, 15000);
+
+        if (sseSource) { try { sseSource.close(); } catch (e) {} }
         try {
-          const evtSource = new EventSource('/api/events');
-          evtSource.onmessage = (ev) => {
+          sseSource = new EventSource('/api/events');
+          sseSource.onmessage = (ev) => {
             try {
               const payload = JSON.parse(ev.data);
-              if (payload && Array.isArray(payload.onlineIds)) {
+              if (payload.type === 'presence' && Array.isArray(payload.onlineIds)) {
                 onlineUserIds = payload.onlineIds;
-              }
-              if (payload && payload.type === 'dm' && payload.pairKey && Array.isArray(payload.messages)) {
+                if (activeTab === 'chat' || activeTab === 'reyting') refreshChatViewPreservingInput();
+              } else if (payload.type === 'chat' && Array.isArray(payload.chatMessages)) {
+                state.chatMessages = payload.chatMessages;
+                try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+                refreshChatViewPreservingInput();
+              } else if (payload.type === 'dm' && payload.pairKey && Array.isArray(payload.messages)) {
                 if (!state.privateChats) state.privateChats = {};
+                const prevLen = (state.privateChats[payload.pairKey] || []).length;
                 state.privateChats[payload.pairKey] = payload.messages;
                 try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
-                if (currentUser && activeTab === 'chat' && activeChatTarget !== 'public' && getDmKey(currentUser.id, activeChatTarget) === payload.pairKey) {
-                  const inp = document.getElementById('chat-input');
-                  const draft = inp ? inp.value : '';
-                  const hadFocus = document.activeElement === inp;
-                  renderChat(document.getElementById('main-content'));
-                  if (window.lucide) lucide.createIcons();
-                  const newInp = document.getElementById('chat-input');
-                  if (newInp) { newInp.value = draft; if (hadFocus) newInp.focus(); }
-                }
-              }
-              if (payload && Array.isArray(payload.chatMessages)) {
-                applyIncomingChat(payload.chatMessages);
-              }
-              if (payload && payload.type === 'chess' && payload.room) {
-                const idx = onlineChessRooms.findIndex(r => r.id === payload.room.id);
-                if (idx >= 0) onlineChessRooms[idx] = payload.room;
-                else onlineChessRooms.unshift(payload.room);
-                if (activeTab === 'battle' && chessGame && chessGame.mode === 'online') {
-                  if (activeOnlineRoomId === payload.room.id) {
-                    Object.assign(chessGame, {
-                      board: payload.room.board, turn: payload.room.turn, castling: payload.room.castling,
-                      enPassant: payload.room.enPassant, lastMove: payload.room.lastMove,
-                      movesNotation: payload.room.movesNotation || [], moveAnalyses: payload.room.moveAnalyses || [],
-                      currentEval: payload.room.currentEval || 0, capturedByWhite: payload.room.capturedByWhite || [],
-                      capturedByBlack: payload.room.capturedByBlack || [], status: payload.room.status || 'playing',
-                      winner: payload.room.winner || null
-                    });
-                    renderBattleBoardOnly();
+                const last = payload.messages[payload.messages.length - 1];
+                if (payload.messages.length > prevLen && last && last.toId === currentUser.id) {
+                  if (activeTab !== 'chat' || activeChatTarget !== last.fromId) {
+                    showToast(`💬 ${last.senderName}: ${String(last.text || '').slice(0, 40)}`, 'info');
                   }
-                  renderOnlineChessLobby();
                 }
+                refreshChatViewPreservingInput();
+              } else if (payload.type === 'state') {
+                const changed = mergeServerState(payload);
+                if (changed) refreshChatViewPreservingInput();
               }
-            } catch (err) {}
+            } catch (e) {}
           };
-        } catch (err) {}
+        } catch (e) {}
+
+        window.addEventListener('beforeunload', () => {
+          if (currentUser && navigator.sendBeacon) {
+            navigator.sendBeacon('/api/presence', new Blob([JSON.stringify({ userId: currentUser.id, offline: true })], { type: 'application/json' }));
+          }
+        });
       }
 
       function escapeHtml(str) {
@@ -1566,6 +1652,7 @@
         updateHeader();
         renderNav();
         renderActiveTab();
+        initRealtimeSync();
         showToast(`Xush kelibsiz, ${currentUser.fullName}!`, 'success');
       }
 
@@ -1669,9 +1756,11 @@
               ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60'
               : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800';
           }
+          const dmUnread = tab.id === 'chat' ? getTotalUnreadDmCount() : 0;
           return `<button type="button" data-tab="${tab.id}" class="${cls}">
             <i data-lucide="${tab.icon}" class="w-4 h-4"></i>
             <span>${tab.label}</span>
+            ${dmUnread > 0 ? `<span class="ml-0.5 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none">${dmUnread}</span>` : ''}
           </button>`;
         };
 
@@ -1942,13 +2031,18 @@
         return 'dm_' + [String(uid1), String(uid2)].sort().join('_');
       }
 
+      let adminMonitorDmKey = null;
+
       function renderChat(container) {
+        syncCurrentUser();
         const isAdmin = currentUser.role === 'admin';
+        const isMonitor = isAdmin && activeChatTarget === 'admin_monitor';
         const isPublic = activeChatTarget === 'public';
-        const peerUser = isPublic ? null : state.users.find(u => u.id === activeChatTarget);
+        const peerUser = (!isPublic && !isMonitor) ? state.users.find(u => u.id === activeChatTarget) : null;
+        if (peerUser) markDmRead(peerUser.id);
         const dmKey = peerUser ? getDmKey(currentUser.id, peerUser.id) : null;
         if (!state.privateChats) state.privateChats = {};
-        const messages = isPublic ? (state.chatMessages || []) : (state.privateChats[dmKey] || []);
+        const messages = isPublic ? (state.chatMessages || []) : (dmKey ? (state.privateChats[dmKey] || []) : []);
         const otherUsers = state.users.filter(u => u.id !== currentUser.id);
 
         container.innerHTML = `
@@ -1970,17 +2064,34 @@
                   </div>
                 </button>
 
+                ${isAdmin ? `
+                  <button type="button" data-chat-target="admin_monitor"
+                    class="w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 transition ${isMonitor ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md' : 'bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300'}">
+                    <div class="w-9 h-9 rounded-xl ${isMonitor ? 'bg-white/20' : 'bg-amber-200/70 dark:bg-amber-900 text-amber-700 dark:text-amber-300'} flex items-center justify-center shrink-0">
+                      <i data-lucide="eye" class="w-4 h-4"></i>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="text-xs font-extrabold truncate">Chat Nazorati (Founder)</div>
+                      <div class="text-[10px] ${isMonitor ? 'text-amber-100' : 'text-amber-600 dark:text-amber-400'}">Kim nima yozmoqda</div>
+                    </div>
+                  </button>
+                ` : ''}
+
                 <div class="px-2 pt-2 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Shaxsiy (1v1)</div>
                 ${otherUsers.map(u => {
                   const isSel = activeChatTarget === u.id;
                   const k = getDmKey(currentUser.id, u.id);
                   const cnt = (state.privateChats[k] || []).length;
+                  const unread = getUnreadDmCountForPeer(u.id);
                   return `
                     <button type="button" data-chat-target="${u.id}"
                       class="w-full text-left px-3 py-2 rounded-2xl flex items-center gap-2.5 transition ${isSel ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md' : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200'}">
                       ${renderAvatarHtml(u, 'w-8 h-8 text-[10px] shrink-0')}
                       <div class="min-w-0 flex-1">
-                        <div class="text-xs font-bold truncate">${escapeHtml(u.fullName)}</div>
+                        <div class="text-xs font-bold truncate flex items-center justify-between gap-1">
+                          <span class="truncate">${escapeHtml(u.fullName)}</span>
+                          ${unread > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[9px] font-extrabold leading-none shrink-0">${unread} yangi</span>` : ''}
+                        </div>
                         <div class="flex items-center justify-between text-[10px] ${isSel ? 'text-indigo-100' : 'text-slate-400'}">
                           <span>${isUserOnline(u.id) ? '🟢 Online' : '⚫ Offline'}</span>
                           ${cnt > 0 ? `<span>${cnt}</span>` : ''}
@@ -1992,8 +2103,98 @@
               </div>
             </div>
 
-            <!-- Right Area: Active Chat Box -->
+            <!-- Right Area: Active Chat Box or Founder Monitor -->
             <div class="lg:col-span-8 xl:col-span-9 bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 shadow-lg overflow-hidden flex flex-col">
+              ${isMonitor ? (() => {
+                const dmPairs = Object.entries(state.privateChats || {}).filter(([, arr]) => Array.isArray(arr) && arr.length > 0);
+                const allFeed = [];
+                (state.chatMessages || []).forEach(m => allFeed.push({ kind: 'Ochiq Chat', pairKey: null, msg: m }));
+                dmPairs.forEach(([pk, arr]) => {
+                  arr.forEach(m => {
+                    const toU = state.users.find(x => x.id === m.toId);
+                    allFeed.push({ kind: `1v1 → ${toU ? toU.fullName : 'Sinfdosh'}`, pairKey: pk, msg: m });
+                  });
+                });
+                allFeed.sort((a, b) => String(b.msg.id).localeCompare(String(a.msg.id)));
+                const selectedMsgs = adminMonitorDmKey ? (state.privateChats[adminMonitorDmKey] || []) : [];
+                return `
+                  <div class="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-amber-50/70 dark:bg-amber-950/30">
+                    <div>
+                      <h2 class="font-bold text-slate-900 dark:text-white text-base">👁️ Founder Chat Nazorati</h2>
+                      <p class="text-xs text-slate-500 dark:text-slate-400">Ochiq chat va barcha 1v1 shaxsiy yozishmalarni kuzatish hamda boshqarish</p>
+                    </div>
+                    <span id="chat-live-clock" class="text-xs font-mono font-bold text-amber-600 dark:text-amber-400"></span>
+                  </div>
+                  <div class="flex-1 overflow-y-auto p-4 space-y-5">
+                    <div>
+                      <div class="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-2">1v1 Suhbatlar (${dmPairs.length})</div>
+                      ${dmPairs.length === 0 ? '<p class="text-xs text-slate-400">Hali 1v1 yozishmalar yo‘q.</p>' : `
+                        <div class="flex flex-wrap gap-2">
+                          ${dmPairs.map(([pk, arr]) => {
+                            const [id1, id2] = pk.split('__');
+                            const u1 = state.users.find(x => x.id === id1);
+                            const u2 = state.users.find(x => x.id === id2);
+                            const label = `${u1 ? u1.fullName : id1} ↔ ${u2 ? u2.fullName : id2}`;
+                            const active = adminMonitorDmKey === pk;
+                            return `<button type="button" data-mon-pair="${pk}" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${active ? 'bg-amber-500 text-white border-amber-500' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'}">${escapeHtml(label)} (${arr.length})</button>`;
+                          }).join('')}
+                        </div>
+                      `}
+                      ${adminMonitorDmKey ? `
+                        <div class="mt-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+                          <div class="flex items-center justify-between">
+                            <span class="text-xs font-extrabold text-slate-700 dark:text-slate-200">Tanlangan 1v1 suhbat (${selectedMsgs.length} xabar)</span>
+                            <button type="button" data-mon-clear-pair="${adminMonitorDmKey}" class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-700 text-[11px] font-bold">Suhbatni tozalash</button>
+                          </div>
+                          <div class="max-h-48 overflow-y-auto space-y-1.5">
+                            ${selectedMsgs.map(m => `
+                              <div class="flex items-center justify-between gap-2 text-xs bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-100 dark:border-slate-800">
+                                <div class="min-w-0">
+                                  <span class="font-bold text-indigo-600 dark:text-indigo-400">${escapeHtml(m.senderName)}</span>
+                                  <span class="text-[10px] text-slate-400 ml-1">${escapeHtml(m.time)}</span>
+                                  <div class="text-slate-700 dark:text-slate-200 break-words">${escapeHtml(m.text)}</div>
+                                </div>
+                                <button type="button" data-mon-del-dm="${adminMonitorDmKey}::${m.id}" class="text-rose-500 hover:text-rose-700 font-bold text-xs shrink-0">✕</button>
+                              </div>
+                            `).join('')}
+                          </div>
+                        </div>
+                      ` : ''}
+                    </div>
+
+                    <div>
+                      <div class="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-2">🔴 Barcha xabarlar lenti (Kim nima yozayapti)</div>
+                      <div class="space-y-2">
+                        ${allFeed.length === 0 ? '<p class="text-xs text-slate-400">Xabarlar yo‘q.</p>' : allFeed.slice(0, 60).map(item => {
+                          const m = item.msg;
+                          const sid = m.userId || m.fromId;
+                          const su = state.users.find(x => x.id === sid);
+                          const muted = Boolean(su && su.chatMuted);
+                          return `
+                            <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 flex items-start justify-between gap-3 text-xs">
+                              <div class="min-w-0 flex-1">
+                                <div class="flex flex-wrap items-center gap-2">
+                                  <span class="font-extrabold text-slate-900 dark:text-white">${escapeHtml(m.senderName)}</span>
+                                  <span class="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">${escapeHtml(item.kind)}</span>
+                                  <span class="text-[10px] font-mono text-slate-400">${escapeHtml(m.time)}</span>
+                                  ${muted ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">🔇 Cheklangan</span>' : ''}
+                                </div>
+                                <p class="text-slate-700 dark:text-slate-200 mt-1 break-words">${escapeHtml(m.text)}</p>
+                              </div>
+                              <div class="flex items-center gap-1.5 shrink-0">
+                                ${su && su.login !== 'Admin' ? `<button type="button" data-mon-mute="${su.id}" class="px-2 py-1 rounded-lg text-[11px] font-bold ${muted ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">${muted ? '🔊 Ochish' : '🔇 Cheklash'}</button>` : ''}
+                                ${item.pairKey
+                                  ? `<button type="button" data-mon-del-dm="${item.pairKey}::${m.id}" class="px-2 py-1 rounded-lg bg-rose-100 text-rose-700 text-[11px] font-bold">O‘chirish</button>`
+                                  : `<button type="button" data-del-msg="${m.id}" class="px-2 py-1 rounded-lg bg-rose-100 text-rose-700 text-[11px] font-bold">O‘chirish</button>`}
+                              </div>
+                            </div>
+                          `;
+                        }).join('')}
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })() : `
               <div class="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/50">
                 <div class="flex items-center gap-3">
                   ${isPublic
@@ -2044,14 +2245,21 @@
                 }).join('')}
               </div>
 
-              <form id="chat-form" class="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2.5">
-                <input id="chat-input" type="text" placeholder="${isPublic ? 'Ochiq chatga xabar yozing...' : `${escapeHtml(peerUser.fullName)}ga shaxsiy xabar yozing...`}" autocomplete="off"
-                  class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center gap-1.5 transition shrink-0">
-                  <span>Yuborish</span>
-                  <i data-lucide="send" class="w-4 h-4"></i>
-                </button>
-              </form>
+              ${currentUser.chatMuted ? `
+                <div class="p-4 border-t border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-center text-xs font-bold text-rose-600 dark:text-rose-400">
+                  🔇 Founder sizga chatda yozishni vaqtincha cheklagan.
+                </div>
+              ` : `
+                <form id="chat-form" class="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2.5">
+                  <input id="chat-input" type="text" placeholder="${isPublic ? 'Ochiq chatga xabar yozing...' : `${escapeHtml(peerUser.fullName)}ga shaxsiy xabar yozing...`}" autocomplete="off"
+                    class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center gap-1.5 transition shrink-0">
+                    <span>Yuborish</span>
+                    <i data-lucide="send" class="w-4 h-4"></i>
+                  </button>
+                </form>
+              `}
+              `}
             </div>
           </div>
         `;
@@ -2073,8 +2281,12 @@
         const box = document.getElementById('chat-messages');
         if (box) box.scrollTop = box.scrollHeight;
 
-        document.getElementById('chat-form').addEventListener('submit', (e) => {
+        document.getElementById('chat-form')?.addEventListener('submit', (e) => {
           e.preventDefault();
+          if (currentUser.chatMuted) {
+            showToast('Founder sizga chatda yozishni cheklagan!', 'error');
+            return;
+          }
           const inp = document.getElementById('chat-input');
           const text = inp.value.trim();
           if (!text) return;
@@ -2090,7 +2302,7 @@
             };
             state.chatMessages.push(newMsg);
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (err) {}
-            if (location.protocol === 'http:' || location.protocol === 'https:') {
+            if (IS_HTTP) {
               fetch('/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -2113,21 +2325,22 @@
             state.privateChats[dmKey].push(dmMsg);
             pushNotification(peerUser.id, `💬 ${currentUser.fullName} sizga shaxsiy xabar yozdi`);
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (err) {}
-            if (location.protocol === 'http:' || location.protocol === 'https:') {
+            if (IS_HTTP) {
               fetch('/api/dm', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ pairKey: dmKey, msg: dmMsg })
               }).catch(() => {});
+              saveState();
             }
           }
           renderActiveTab();
         });
 
-        if (isAdmin && isPublic) {
+        if (isAdmin) {
           document.getElementById('clear-chat-btn')?.addEventListener('click', () => {
             state.chatMessages = [];
-            saveState();
+            saveState({ _forceClearChat: true });
             renderActiveTab();
             showToast('Chat tozalandi', 'info');
           });
@@ -2135,8 +2348,51 @@
             btn.addEventListener('click', () => {
               const id = btn.getAttribute('data-del-msg');
               state.chatMessages = state.chatMessages.filter(m => m.id !== id);
-              saveState();
+              saveState({ _deletedChatIds: [id] });
               renderActiveTab();
+            });
+          });
+          container.querySelectorAll('[data-mon-pair]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              adminMonitorDmKey = btn.getAttribute('data-mon-pair');
+              renderActiveTab();
+            });
+          });
+          container.querySelectorAll('[data-mon-clear-pair]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const pk = btn.getAttribute('data-mon-clear-pair');
+              if (state.privateChats) state.privateChats[pk] = [];
+              if (IS_HTTP) {
+                fetch('/api/dm/manage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairKey: pk, clearAll: true }) }).catch(() => {});
+              }
+              saveState({ _forceClearDmKey: pk });
+              renderActiveTab();
+              showToast('1v1 suhbat tozalandi', 'info');
+            });
+          });
+          container.querySelectorAll('[data-mon-del-dm]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const [pk, mid] = btn.getAttribute('data-mon-del-dm').split('::');
+              if (state.privateChats && Array.isArray(state.privateChats[pk])) {
+                state.privateChats[pk] = state.privateChats[pk].filter(m => m.id !== mid);
+              }
+              if (IS_HTTP) {
+                fetch('/api/dm/manage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairKey: pk, msgId: mid }) }).catch(() => {});
+              }
+              saveState({ _deletedDmIds: [mid] });
+              renderActiveTab();
+            });
+          });
+          container.querySelectorAll('[data-mon-mute]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const uid = btn.getAttribute('data-mon-mute');
+              const u = state.users.find(x => x.id === uid);
+              if (u) {
+                u.chatMuted = !u.chatMuted;
+                saveState();
+                renderActiveTab();
+                showToast(`${u.fullName} ${u.chatMuted ? 'chatdan cheklandi 🔇' : 'chatga ruxsat oldi 🔊'}`, 'info');
+              }
             });
           });
         }
@@ -4621,30 +4877,51 @@
         }
       }
 
-      // 5G. KAHOOT-STYLE TEZKOR VIKTORINA
+      // 5G. KAHOOT-STYLE TEZKOR VIKTORINA (1 MARTALIK)
       let vikIdx = 0, vikScore = 0, vikRunning = false, vikTimerId = null;
       function renderViktorina(container) {
         const isAdmin = currentUser.role === 'admin';
         const qs = state.viktorinaQuestions || [];
+        if (!state.viktorinaPlayed) state.viktorinaPlayed = {};
+        const playedRec = state.viktorinaPlayed[currentUser.id];
         if (vikTimerId) { clearInterval(vikTimerId); vikTimerId = null; }
 
         if (!vikRunning) {
+          const playedCount = Object.keys(state.viktorinaPlayed).length;
           container.innerHTML = `
             <div class="max-w-2xl mx-auto space-y-5 animate-fade-up">
               <div class="bg-gradient-to-br from-fuchsia-600 via-purple-600 to-indigo-700 rounded-3xl p-7 text-white shadow-xl text-center space-y-4">
                 <div class="text-4xl">⚡</div>
-                <h2 class="text-2xl font-extrabold">6-d Tezkor Viktorina (Kahoot uslubida)</h2>
-                <p class="text-purple-100 text-sm">Har bir savol uchun 15 soniya! Qancha tez topsangiz, shuncha ko‘p ball va +15 coin olasiz.</p>
-                <div class="flex justify-center gap-3 pt-2">
-                  <button id="vik-start-btn" type="button" class="px-6 py-3 rounded-2xl bg-white text-purple-700 font-extrabold text-sm shadow-lg hover:scale-105 transition">O‘yinni boshlash (${qs.length} savol)</button>
-                  ${isAdmin ? `<button id="vik-add-btn" type="button" class="px-4 py-3 rounded-2xl bg-white/15 text-white font-bold text-xs">+ Savol qo‘shish</button>` : ''}
-                </div>
+                <h2 class="text-2xl font-extrabold">6-d Tezkor Viktorina (1 martalik)</h2>
+                <p class="text-purple-100 text-sm">Har bir savol uchun 15 soniya! Har bir o‘quvchi faqat 1 marta o‘ynashi mumkin. Yakunda +15 coin beriladi.</p>
+                ${(playedRec && !isAdmin) ? `
+                  <div class="mt-3 p-4 rounded-2xl bg-white/15 border border-white/25 text-white space-y-1">
+                    <div class="text-sm font-extrabold">✅ Siz bu viktorinani allaqachon o‘ynagansiz!</div>
+                    <div class="text-xs text-purple-100">Natijangiz: <strong>${playedRec.score} ball</strong> • Sana: ${escapeHtml(playedRec.date || '')}</div>
+                  </div>
+                ` : `
+                  <div class="flex flex-wrap justify-center gap-3 pt-2">
+                    <button id="vik-start-btn" type="button" class="px-6 py-3 rounded-2xl bg-white text-purple-700 font-extrabold text-sm shadow-lg hover:scale-105 transition">O‘yinni boshlash (${qs.length} savol)</button>
+                    ${isAdmin ? `<button id="vik-add-btn" type="button" class="px-4 py-3 rounded-2xl bg-white/15 text-white font-bold text-xs">+ Savol qo‘shish</button>` : ''}
+                    ${isAdmin ? `<button id="vik-reset-btn" type="button" class="px-4 py-3 rounded-2xl bg-amber-400/90 text-slate-900 font-bold text-xs">🔄 Barchaga qayta ochish (${playedCount})</button>` : ''}
+                  </div>
+                `}
               </div>
             </div>
           `;
           document.getElementById('vik-start-btn')?.addEventListener('click', () => {
             if (!qs.length) return;
+            if (state.viktorinaPlayed[currentUser.id] && !isAdmin) {
+              showToast('Siz viktorinani allaqachon 1 marta o‘ynagansiz!', 'warning');
+              return;
+            }
             vikIdx = 0; vikScore = 0; vikRunning = true; renderViktorina(container);
+          });
+          document.getElementById('vik-reset-btn')?.addEventListener('click', () => {
+            state.viktorinaPlayed = {};
+            saveState({ _forceResetViktorina: true });
+            renderViktorina(container);
+            showToast('Viktorina barcha o‘quvchilar uchun qayta ochildi!', 'success');
           });
           if (isAdmin) {
             document.getElementById('vik-add-btn')?.addEventListener('click', () => {
@@ -4680,18 +4957,26 @@
 
         if (vikIdx >= qs.length) {
           vikRunning = false;
+          const alreadyPlayed = Boolean(state.viktorinaPlayed && state.viktorinaPlayed[currentUser.id]);
           const u = state.users.find(x => x.id === currentUser.id);
-          if (u) {
+          if (u && !alreadyPlayed) {
             u.coins = (u.coins || 0) + 15;
             u.points = (u.points || 0) + Math.round(vikScore / 20);
-            saveState(); updateHeader();
           }
+          if (!state.viktorinaPlayed) state.viktorinaPlayed = {};
+          state.viktorinaPlayed[currentUser.id] = {
+            score: vikScore,
+            total: qs.length,
+            date: new Date().toLocaleDateString('uz-UZ')
+          };
+          saveState(); updateHeader();
           container.innerHTML = `
             <div class="max-w-md mx-auto bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border p-7 text-center space-y-4 animate-fade-up">
               <div class="text-5xl">🏆</div>
               <h3 class="text-2xl font-extrabold text-slate-900 dark:text-white">Viktorina yakunlandi!</h3>
-              <p class="text-sm text-slate-600 dark:text-slate-300">Sizning natijangiz: <strong class="text-indigo-600 text-lg">${vikScore} ball</strong> • +15 coin berildi!</p>
-              <button id="vik-restart-btn" type="button" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Qaytadan o‘ynash</button>
+              <p class="text-sm text-slate-600 dark:text-slate-300">Sizning natijangiz: <strong class="text-indigo-600 text-lg">${vikScore} ball</strong>${!alreadyPlayed ? ' • +15 coin berildi!' : ''}</p>
+              <p class="text-xs text-slate-400">Viktorina 1 martalik — natijangiz saqlandi.</p>
+              ${isAdmin ? `<button id="vik-restart-btn" type="button" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Orqaga (Founder)</button>` : ''}
             </div>
           `;
           document.getElementById('vik-restart-btn')?.addEventListener('click', () => renderViktorina(container));
@@ -7585,9 +7870,14 @@
                   <h3 class="font-bold text-slate-900 dark:text-white text-base">Foydalanuvchilarni boshqarish (Odam qo‘shish)</h3>
                   <p class="text-xs text-slate-500 dark:text-slate-400">Yangi login va parollar yarating yoki mavjudlarini boshqaring</p>
                 </div>
-                <button id="admin-add-user-btn" type="button" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0">
-                  <i data-lucide="user-plus" class="w-4 h-4"></i> Odam qo‘shish
-                </button>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <button id="admin-open-monitor-btn" type="button" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5">
+                    <i data-lucide="eye" class="w-4 h-4"></i> Chat Nazorati
+                  </button>
+                  <button id="admin-add-user-btn" type="button" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
+                    <i data-lucide="user-plus" class="w-4 h-4"></i> Odam qo‘shish
+                  </button>
+                </div>
               </div>
               <div class="overflow-x-auto">
                 <table class="w-full text-left border-collapse">
@@ -7617,6 +7907,7 @@
                           ${u.login !== 'Admin' ? `
                             <div class="inline-flex items-center gap-1.5">
                               <button type="button" data-sub-user="${u.id}" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold">Obuna (${getUserPlan(u).id.toUpperCase()})</button>
+                              <button type="button" data-mute-user="${u.id}" class="px-2.5 py-1 rounded-lg ${u.chatMuted ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'} text-xs font-bold">${u.chatMuted ? '🔊 Ochish' : '🔇 Mute'}</button>
                               <button type="button" data-toggle-admin="${u.id}" class="px-2.5 py-1 rounded-lg ${u.role === 'admin' ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300' : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 hover:bg-amber-100'} text-xs font-bold">
                                 ${u.role === 'admin' ? 'O‘quvchi qilish' : 'Admin qilish'}
                               </button>
@@ -7700,6 +7991,21 @@
         });
 
         document.getElementById('admin-add-user-btn')?.addEventListener('click', openAddUserModal);
+        document.getElementById('admin-open-monitor-btn')?.addEventListener('click', () => {
+          activeTab = 'chat';
+          activeChatTarget = 'admin_monitor';
+          renderNav();
+          renderActiveTab();
+        });
+        document.querySelectorAll('[data-mute-user]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const u = state.users.find(x => x.id === btn.getAttribute('data-mute-user'));
+            if (!u) return;
+            u.chatMuted = !u.chatMuted;
+            saveState(); renderActiveTab();
+            showToast(`${u.fullName} ${u.chatMuted ? 'chatdan cheklandi 🔇' : 'chatga ruxsat oldi 🔊'}`, 'info');
+          });
+        });
         document.querySelectorAll('[data-toggle-admin]').forEach(btn => {
           btn.addEventListener('click', () => {
             const u = state.users.find(x => x.id === btn.getAttribute('data-toggle-admin'));
