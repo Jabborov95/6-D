@@ -160,6 +160,9 @@ app.post('/api/chat', (req, res) => {
       if (sender && sender.chatMuted) {
         return res.status(403).json({ error: 'Chatda yozish cheklangan' });
       }
+      if (sender && sender.role !== 'admin' && !sender.canPrivateChat) {
+        return res.status(403).json({ error: 'Shaxsiy chatga ruxsat berilmagan' });
+      }
     }
     if (!Array.isArray(current.chatMessages)) current.chatMessages = [];
     if (msg && msg.id && !current.chatMessages.some(m => m.id === msg.id)) current.chatMessages.push(msg);
