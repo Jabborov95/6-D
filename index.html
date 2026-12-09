@@ -784,6 +784,21 @@
         notifications: [],
         privateChats: {},
         viktorinaPlayed: {},
+        bsbChsbCountdown: { title: 'Matematika BSB #2', date: '2026-12-18', topics: 'Kasrlar, Proporsiya, Foizlar va Tenglamalar' },
+        attendance: {},
+        attendanceBonusDays: {},
+        quickPoll: { id: 'qp1', question: 'Shanba kuni qaysi tadbirni o‘tkazamiz?', options: ['⚽ Futbol musobaqasi', '♟️ Shaxmat turniri', '📚 BSBga tayyorgarlik'], votes: {} },
+        forumPosts: [
+          { id: 'fp1', authorId: 'u2', authorName: "A.Inag'omjon", subject: 'C++', title: 'For sikli ichida yig‘indini qanday hisoblaymiz?', text: '1 dan N gacha sonlar yig‘indisini tez chiqarish formulasini ham ayta olasizmi?', createdAt: 'Bugun', answers: [
+            { id: 'fa1', authorId: 'u1', authorName: 'Founder (JK)', text: 'long long sum = 1LL * n * (n + 1) / 2; — siklsiz O(1) da chiqadi!', time: '14:20', accepted: true }
+          ] }
+        ],
+        gazetaArticles: [
+          { id: 'ga1', authorId: 'u1', authorName: 'Founder (JK)', category: 'IT & Kelajak', title: 'Nega 6-sinfdan algoritm o‘rganish kerak?', text: 'Algoritmik fikrlash nafaqat dasturlashda, balki matematika va hayotiy masalalarni tez hal qilishda ham katta ustunlik beradi.', date: '2026-12-09', approved: true, likes: [] }
+        ],
+        weeklyRivals: {},
+        weeklyRivalsAwarded: {},
+        dailyGoals: {},
         dmReadCounts: {},
         libraryBooks: [
           {
@@ -851,7 +866,7 @@
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw);
-            const users = Array.isArray(parsed.users) && parsed.users.length ? parsed.users : DEFAULT_STATE.users;
+            const users = (Array.isArray(parsed.users) && parsed.users.length ? parsed.users : DEFAULT_STATE.users).map(u => ({ ...u, chatMuted: false }));
             const u1 = users.find(u => u.id === 'u1' || u.login === 'Admin');
             if (u1 && u1.fullName === 'Admin (Sinf Rahbari)') u1.fullName = 'Founder (JK)';
             const olympiads = Array.isArray(parsed.olympiads) ? parsed.olympiads.map(o => ({ submissions: {}, ...o })) : DEFAULT_STATE.olympiads;
@@ -878,6 +893,15 @@
               notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
               privateChats: parsed.privateChats || {},
               viktorinaPlayed: parsed.viktorinaPlayed || {},
+              bsbChsbCountdown: parsed.bsbChsbCountdown || DEFAULT_STATE.bsbChsbCountdown,
+              attendance: parsed.attendance || {},
+              attendanceBonusDays: parsed.attendanceBonusDays || {},
+              quickPoll: parsed.quickPoll || DEFAULT_STATE.quickPoll,
+              forumPosts: Array.isArray(parsed.forumPosts) ? parsed.forumPosts : DEFAULT_STATE.forumPosts,
+              gazetaArticles: Array.isArray(parsed.gazetaArticles) ? parsed.gazetaArticles : DEFAULT_STATE.gazetaArticles,
+              weeklyRivals: parsed.weeklyRivals || {},
+              weeklyRivalsAwarded: parsed.weeklyRivalsAwarded || {},
+              dailyGoals: parsed.dailyGoals || {},
               dmReadCounts: parsed.dmReadCounts || {},
               auctions: Array.isArray(parsed.auctions) ? parsed.auctions : DEFAULT_STATE.auctions,
               newsPosts: Array.isArray(parsed.newsPosts) && parsed.newsPosts.length ? parsed.newsPosts : DEFAULT_STATE.newsPosts,
@@ -897,6 +921,9 @@
       let sseSource = null;
       let presenceTimer = null;
       let pollStateTimer = null;
+      let hasSyncedFromServer = !IS_HTTP;
+      let pendingSaveAfterSync = false;
+      let hasPendingLocalSave = false;
 
       function getUnreadDmCountForPeer(peerId) {
         if (!currentUser || !state.privateChats) return 0;
@@ -931,19 +958,36 @@
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) {
           console.warn('localStorage save error:', e);
-          showToast('Xotira to‘lgan bo‘lishi mumkin, kichikroq rasm tanlang', 'warning');
+          if (!IS_HTTP) showToast('Xotira to‘lgan bo‘lishi mumkin, kichikroq rasm tanlang', 'warning');
         }
         if (IS_HTTP) {
+          hasPendingLocalSave = true;
           Object.assign(pendingStateFlags, opts || {});
+          if (!hasSyncedFromServer) {
+            pendingSaveAfterSync = true;
+            return;
+          }
           clearTimeout(statePostTimer);
           statePostTimer = setTimeout(() => {
-            const payload = { ...state, ...pendingStateFlags };
+            const payload = {
+              ...state,
+              ...pendingStateFlags,
+              _isAdmin: Boolean(currentUser && currentUser.role === 'admin'),
+              _actorUserId: currentUser ? currentUser.id : null,
+              _clientKnownUpdatedAt: Number(state._updatedAt || 0)
+            };
             pendingStateFlags = {};
             fetch('/api/state', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(payload)
-            }).catch(() => {});
+            }).then(r => r.ok ? r.json() : null).then(d => {
+              hasPendingLocalSave = false;
+              if (d && d._updatedAt) {
+                state._updatedAt = d._updatedAt;
+                try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+              }
+            }).catch(() => { hasPendingLocalSave = false; });
           }, 150);
         }
       }
@@ -956,35 +1000,52 @@
           onlineUserIds = srv._onlineIds;
         }
 
-        if (Array.isArray(srv.chatMessages)) {
-          const map = new Map();
-          for (const m of (state.chatMessages || [])) if (m && m.id) map.set(m.id, m);
-          for (const m of srv.chatMessages) {
-            if (m && m.id && !map.has(m.id)) { map.set(m.id, m); changed = true; }
+        if (srv._forceClearAllChats) {
+          state.chatMessages = [];
+          state.privateChats = {};
+          changed = true;
+        } else {
+          if (srv._forceClearChat) {
+            state.chatMessages = [];
+            changed = true;
+          } else if (Array.isArray(srv.chatMessages)) {
+            const delSet = new Set(Array.isArray(srv._deletedChatIds) ? srv._deletedChatIds : []);
+            const map = new Map();
+            for (const m of (state.chatMessages || [])) if (m && m.id && !delSet.has(m.id)) map.set(m.id, m);
+            for (const m of srv.chatMessages) {
+              if (m && m.id && !delSet.has(m.id) && !map.has(m.id)) { map.set(m.id, m); changed = true; }
+            }
+            if (changed || delSet.size > 0 || srv.chatMessages.length !== (state.chatMessages || []).length) {
+              state.chatMessages = Array.from(map.values()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+              changed = true;
+            }
           }
-          if (changed || srv.chatMessages.length !== (state.chatMessages || []).length) {
-            state.chatMessages = Array.from(map.values()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+
+          if (srv._forceClearDmKey && state.privateChats) {
+            state.privateChats[srv._forceClearDmKey] = [];
             changed = true;
           }
-        }
-
-        if (srv.privateChats && typeof srv.privateChats === 'object') {
-          if (!state.privateChats) state.privateChats = {};
-          for (const [k, srvMsgs] of Object.entries(srv.privateChats)) {
-            if (!Array.isArray(srvMsgs)) continue;
-            const localMsgs = Array.isArray(state.privateChats[k]) ? state.privateChats[k] : [];
-            const map = new Map();
-            for (const m of localMsgs) if (m && m.id) map.set(m.id, m);
-            let kChanged = false;
-            for (const m of srvMsgs) {
-              if (m && m.id && !map.has(m.id)) {
-                map.set(m.id, m);
-                kChanged = true;
+          if (srv.privateChats && typeof srv.privateChats === 'object') {
+            if (!state.privateChats) state.privateChats = {};
+            const delDm = new Set(Array.isArray(srv._deletedDmIds) ? srv._deletedDmIds : []);
+            for (const [k, srvMsgs] of Object.entries(srv.privateChats)) {
+              if (!Array.isArray(srvMsgs)) continue;
+              if (srv._forceClearDmKey === k) continue;
+              const localMsgs = Array.isArray(state.privateChats[k]) ? state.privateChats[k] : [];
+              const map = new Map();
+              for (const m of localMsgs) if (m && m.id && !delDm.has(m.id)) map.set(m.id, m);
+              let kChanged = delDm.size > 0;
+              for (const m of srvMsgs) {
+                if (m && m.id && !delDm.has(m.id) && !map.has(m.id)) {
+                  map.set(m.id, m);
+                  kChanged = true;
+                  changed = true;
+                }
+              }
+              if (kChanged) {
+                state.privateChats[k] = Array.from(map.values()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
                 changed = true;
               }
-            }
-            if (kChanged) {
-              state.privateChats[k] = Array.from(map.values()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
             }
           }
         }
@@ -1000,25 +1061,39 @@
           state.notifications = Array.from(nMap.values()).slice(0, 60);
         }
 
-        if (Array.isArray(srv.users)) {
+        // Sync ALL shared portal content whenever server has newer state!
+        const srvTs = Number(srv._updatedAt || 0);
+        const localTs = Number(state._updatedAt || 0);
+        if (srvTs > localTs) {
+          const sharedKeys = [
+            'newsPosts', 'libraryBooks', 'olympiads', 'courses', 'cpProblems',
+            'cpSubmissions', 'mathProblems', 'viktorinaQuestions', 'timetable',
+            'homeworks', 'galleryPosts', 'ballonDor', 'customPolls', 'marketItems',
+            'auctions', 'purchases', 'profileFrames', 'tournament', 'advices',
+            'userVotes', 'lastLoginReward', 'lastBirthdayGift', 'lastDailyReward', 'dailyUsage',
+            'bsbChsbCountdown', 'attendance', 'attendanceBonusDays', 'quickPoll', 'forumPosts', 'gazetaArticles', 'weeklyRivals', 'weeklyRivalsAwarded', 'dailyGoals'
+          ];
+          for (const k of sharedKeys) {
+            if (srv[k] !== undefined) {
+              state[k] = srv[k];
+              changed = true;
+            }
+          }
+          if (Array.isArray(srv.users) && srv.users.length) {
+            state.users = srv.users.map(u => ({ ...u, chatMuted: false }));
+            syncCurrentUser();
+            changed = true;
+          }
+          state._updatedAt = srvTs;
+        } else if (Array.isArray(srv.users)) {
           for (const su of srv.users) {
             const lu = state.users.find(u => u.id === su.id);
             if (!lu) {
-              state.users.push(su);
+              state.users.push({ ...su, chatMuted: false });
               changed = true;
-            } else {
-              if (Boolean(lu.chatMuted) !== Boolean(su.chatMuted)) {
-                lu.chatMuted = Boolean(su.chatMuted);
-                changed = true;
-              }
-              if (Boolean(lu.canPrivateChat) !== Boolean(su.canPrivateChat)) {
-                lu.canPrivateChat = Boolean(su.canPrivateChat);
-                changed = true;
-              }
-              if (su.subscription && JSON.stringify(lu.subscription) !== JSON.stringify(su.subscription)) {
-                lu.subscription = su.subscription;
-                changed = true;
-              }
+            } else if (su.subscription && JSON.stringify(lu.subscription) !== JSON.stringify(su.subscription)) {
+              lu.subscription = su.subscription;
+              changed = true;
             }
           }
         }
@@ -1041,22 +1116,44 @@
         }
       }
 
+      function canSafelyAutoRerender() {
+        const modal = document.getElementById('modal-backdrop');
+        if (modal && !modal.classList.contains('hidden')) return false;
+        const ae = document.activeElement;
+        if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return false;
+        const passiveTabs = new Set(['home', 'yangiliklar', 'reyting', 'jadval', 'ballondor', 'galereya', 'kutubxona', 'olimpiada', 'kurslar', 'obunalar', 'codecup', 'masalalar', 'math', 'chempionat']);
+        return passiveTabs.has(activeTab);
+      }
+
       async function syncFromServer() {
-        if (!IS_HTTP) return;
+        if (!IS_HTTP || hasPendingLocalSave) return;
         try {
           const res = await fetch('/api/state?t=' + Date.now(), { cache: 'no-store' });
           if (!res.ok) return;
           const srv = await res.json();
-          if (srv) {
+          hasSyncedFromServer = true;
+          if (srv && !hasPendingLocalSave) {
             const changed = mergeServerState(srv);
             if (currentUser) {
               updateHeader();
-              if (changed) refreshChatViewPreservingInput();
+              if (changed) {
+                if (activeTab === 'chat') refreshChatViewPreservingInput();
+                else {
+                  renderNav();
+                  if (canSafelyAutoRerender()) renderActiveTab();
+                }
+              }
             }
-          } else if (currentUser) {
+          } else if (!srv && currentUser) {
             saveState();
           }
-        } catch (e) {}
+          if (pendingSaveAfterSync && currentUser) {
+            pendingSaveAfterSync = false;
+            saveState();
+          }
+        } catch (e) {
+          hasSyncedFromServer = true;
+        }
       }
 
       function initRealtimeSync() {
@@ -1078,7 +1175,7 @@
         presenceTimer = setInterval(() => sendPresence(false), 10000);
 
         clearInterval(pollStateTimer);
-        pollStateTimer = setInterval(syncFromServer, 15000);
+        pollStateTimer = setInterval(syncFromServer, 12000);
 
         if (sseSource) { try { sseSource.close(); } catch (e) {} }
         try {
@@ -1105,9 +1202,13 @@
                   }
                 }
                 refreshChatViewPreservingInput();
-              } else if (payload.type === 'state') {
-                const changed = mergeServerState(payload);
-                if (changed) refreshChatViewPreservingInput();
+              } else if (payload.type === 'state_updated' || payload.type === 'state') {
+                if (payload._updatedAt && Number(payload._updatedAt) !== Number(state._updatedAt || 0)) {
+                  syncFromServer();
+                } else {
+                  const changed = mergeServerState(payload);
+                  if (changed) refreshChatViewPreservingInput();
+                }
               }
             } catch (e) {}
           };
@@ -1289,7 +1390,47 @@
         return `<div class="${sizeCls} rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center font-bold${frCls}">${escapeHtml(getInitials(user?.fullName))}</div>`;
       }
 
+      const SFX_KEY = 'sinf_6d_sfx_v1';
+      let sfxEnabled = localStorage.getItem(SFX_KEY) !== '0';
+      let audioCtxInstance = null;
+      function playPortalSfx(kind = 'click') {
+        if (!sfxEnabled) return;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          if (!audioCtxInstance) audioCtxInstance = new AC();
+          if (audioCtxInstance.state === 'suspended') audioCtxInstance.resume();
+          const now = audioCtxInstance.currentTime;
+          const osc = audioCtxInstance.createOscillator();
+          const gain = audioCtxInstance.createGain();
+          osc.connect(gain);
+          gain.connect(audioCtxInstance.destination);
+          if (kind === 'success' || kind === 'coin') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(587.33, now);
+            osc.frequency.exponentialRampToValueAtTime(880, now + 0.11);
+            gain.gain.setValueAtTime(0.06, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+            osc.start(now); osc.stop(now + 0.19);
+          } else if (kind === 'msg') {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(520, now);
+            gain.gain.setValueAtTime(0.04, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+            osc.start(now); osc.stop(now + 0.1);
+          } else if (kind === 'error') {
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(220, now);
+            gain.gain.setValueAtTime(0.04, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+            osc.start(now); osc.stop(now + 0.15);
+          }
+        } catch (e) {}
+      }
+
       function showToast(message, type = 'info') {
+        if (type === 'success') playPortalSfx('success');
+        else if (type === 'error') playPortalSfx('error');
         const container = document.getElementById('toast-container');
         const colors = {
           success: 'bg-emerald-600 text-white',
@@ -1591,6 +1732,18 @@
         return true;
       }
 
+      function getUserBadges(u) {
+        if (!u) return [];
+        const badges = [];
+        if ((u.streak || 0) >= 7) badges.push({ icon: '⚡', label: '7+ kunlik Super Streak', cls: 'bg-amber-100 text-amber-800 border-amber-300' });
+        else if ((u.streak || 0) >= 3) badges.push({ icon: '🔥', label: '3+ kunlik Streak', cls: 'bg-orange-100 text-orange-800 border-orange-300' });
+        const solvedCnt = (Array.isArray(u.solvedCp) ? u.solvedCp.length : 0) + (Array.isArray(u.solvedMath) ? u.solvedMath.length : 0);
+        if (solvedCnt >= 3) badges.push({ icon: '🧩', label: 'Masalachi', cls: 'bg-indigo-100 text-indigo-800 border-indigo-300' });
+        if ((u.points || 0) >= 100) badges.push({ icon: '👑', label: 'Top Reyting', cls: 'bg-purple-100 text-purple-800 border-purple-300' });
+        if ((u.coins || 0) >= 200) badges.push({ icon: '💎', label: 'Boyvachcha', cls: 'bg-sky-100 text-sky-800 border-sky-300' });
+        return badges;
+      }
+
       function awardDailyLoginAndBirthday() {
         if (!currentUser) return;
         const today = getTodayDateStr();
@@ -1602,7 +1755,10 @@
         if (state.lastLoginReward[u.id] !== today) {
           const dCoins = getUserPlan(u).dailyCoins || 1;
           u.coins = (u.coins || 0) + dCoins;
-          u.streak = (u.streak || 0) + 1;
+          const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+          if (u.lastStreakDate === yest) u.streak = (u.streak || 0) + 1;
+          else if (u.lastStreakDate !== today) u.streak = 1;
+          u.lastStreakDate = today;
           state.lastLoginReward[u.id] = today;
           saveState();
           updateHeader();
@@ -1731,6 +1887,8 @@
           { id: 'kutubxona', label: t('nav_kutubxona'), icon: 'library' },
           { id: 'obunalar', label: t('nav_obunalar'), icon: 'crown' },
           { id: 'battle', label: t('nav_battle'), icon: 'swords' },
+          { id: 'forum', label: 'Savol-Javob', icon: 'help-circle' },
+          { id: 'gazeta', label: 'Gazeta', icon: 'newspaper' },
           { id: 'maslahat', label: t('nav_maslahat'), icon: 'send' },
           { id: 'profile', label: t('nav_profile'), icon: 'user-circle' }
         ];
@@ -1807,6 +1965,8 @@
         else if (activeTab === 'kutubxona') renderKutubxona(container);
         else if (activeTab === 'obunalar') renderObunalar(container);
         else if (activeTab === 'battle') renderBattle(container);
+        else if (activeTab === 'forum') renderForum(container);
+        else if (activeTab === 'gazeta') renderGazeta(container);
         else if (activeTab === 'maslahat') renderMaslahat(container);
         else if (activeTab === 'profile') renderProfile(container);
         else if (activeTab === 'admin' && currentUser.role === 'admin') renderAdminPanel(container);
@@ -1925,6 +2085,153 @@
               </div>
             </div>
 
+            <!-- Kun Motivatsiyasi, Bugungi Maqsad & Haftalik 1v1 Bellashuv -->
+            ${(() => {
+              const quotes = [
+                'Bugun o‘rgangan bitta yangi g‘oya — ertangi katta g‘alabaning poydevori.',
+                'Har kuni 1% yaxshilanish yil oxirida seni tanib bo‘lmas darajaga olib chiqadi.',
+                'Qiyin masala — bu miyangni kuchaytiradigan eng yaxshi mashq.',
+                'Do‘stona raqobat sinfni ham, har bir o‘quvchini ham oldinga yetaklaydi.',
+                'Muvaffaqiyat tasodif emas — u har kunlik kichik intizom natijasidir.'
+              ];
+              const today = getTodayDateStr();
+              const dayIdx = Math.abs(today.split('-').reduce((a, b) => a + Number(b), 0)) % quotes.length;
+              const goalKey = currentUser.id + '_' + today;
+              const myGoal = (state.dailyGoals && state.dailyGoals[goalKey]) || { text: '', done: false };
+
+              const nowD = new Date();
+              const jan1 = new Date(nowD.getFullYear(), 0, 1);
+              const weekNum = Math.ceil((((nowD - jan1) / 86400000) + jan1.getDay() + 1) / 7);
+              const weekKey = `${nowD.getFullYear()}-W${weekNum}`;
+              const students = state.users.filter(u => u.role !== 'admin').slice().sort((a, b) => (b.points || 0) - (a.points || 0));
+              let myRival = null;
+              const myIdx = students.findIndex(u => u.id === currentUser.id);
+              if (myIdx >= 0) {
+                const pairIdx = myIdx % 2 === 0 ? myIdx + 1 : myIdx - 1;
+                if (students[pairIdx]) myRival = students[pairIdx];
+              }
+              const awardedWeek = Boolean((state.weeklyRivalsAwarded || {})[weekKey]);
+              return `
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-5 shadow-lg space-y-3">
+                    <div class="flex items-center justify-between">
+                      <span class="text-[11px] font-extrabold uppercase tracking-wider text-violet-600 dark:text-violet-400">💡 Kun Motivatsiyasi</span>
+                      <button id="toggle-sfx-home-btn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300">${sfxEnabled ? '🔊 Ovoz: Yoqilgan' : '🔇 Ovoz: O‘chirilgan'}</button>
+                    </div>
+                    <p class="text-sm font-bold text-slate-800 dark:text-slate-100 italic">“${quotes[dayIdx]}”</p>
+                    <form id="home-goal-form" class="flex items-center gap-2 pt-1">
+                      <button id="home-goal-toggle" type="button" class="px-2.5 py-2 rounded-xl border text-xs font-bold ${myGoal.done ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-500'}">${myGoal.done ? '✅' : '⬜'}</button>
+                      <input id="home-goal-input" type="text" value="${escapeHtml(myGoal.text)}" placeholder="🎯 Bugungi 1 ta asosiy maqsadingiz..." class="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs ${myGoal.done ? 'line-through opacity-70' : ''}" />
+                      <button type="submit" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">Saqlash</button>
+                    </form>
+                  </div>
+
+                  <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-5 shadow-lg space-y-3">
+                    <div class="flex items-center justify-between">
+                      <div>
+                        <div class="text-[11px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">⚔️ Haftalik 1v1 Bellashuv (${weekKey})</div>
+                        <h3 class="font-extrabold text-slate-900 dark:text-white text-sm">Kim ko‘proq ball yig‘sa: +25 coin!</h3>
+                      </div>
+                      ${currentUser.role === 'admin' ? `<button id="home-award-rivals-btn" type="button" ${awardedWeek ? 'disabled' : ''} class="px-3 py-1.5 rounded-xl text-xs font-bold ${awardedWeek ? 'bg-emerald-100 text-emerald-700 opacity-70' : 'bg-amber-500 text-white'}">${awardedWeek ? '✓ Berilgan' : '🏆 +25 coin berish'}</button>` : ''}
+                    </div>
+                    ${myRival ? `
+                      <div class="grid grid-cols-3 items-center gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-center">
+                        <div>
+                          <div class="text-xs font-extrabold text-indigo-600 dark:text-indigo-400 truncate">${escapeHtml(currentUser.fullName)}</div>
+                          <div class="text-lg font-black text-slate-900 dark:text-white">${currentUser.points || 0} ball</div>
+                        </div>
+                        <div class="text-xs font-black text-rose-500">VS</div>
+                        <div>
+                          <div class="text-xs font-extrabold text-slate-700 dark:text-slate-200 truncate">${escapeHtml(myRival.fullName)}</div>
+                          <div class="text-lg font-black text-slate-900 dark:text-white">${myRival.points || 0} ball</div>
+                        </div>
+                      </div>
+                    ` : `<p class="text-xs text-slate-400">Siz Founder sifatida bellashuvlarni boshqarasiz (${Math.floor(students.length / 2)} ta juftlik faol).</p>`}
+                  </div>
+                </div>
+              `;
+            })()}
+
+            <!-- BSB/CHSB Taymeri & Tezkor So'rovnoma -->
+            ${(() => {
+              const exam = state.bsbChsbCountdown || DEFAULT_STATE.bsbChsbCountdown;
+              const targetMs = new Date((exam.date || '2026-12-18') + 'T09:00:00').getTime();
+              const diffMs = Math.max(0, targetMs - Date.now());
+              const daysLeft = Math.floor(diffMs / 86400000);
+              const hrsLeft = Math.floor((diffMs % 86400000) / 3600000);
+              const qp = state.quickPoll || DEFAULT_STATE.quickPoll;
+              const qpVotes = qp.votes || {};
+              const totalQpVotes = Object.keys(qpVotes).length;
+              const myQpChoice = qpVotes[currentUser.id];
+              const myBadges = getUserBadges(currentUser);
+              const isHomeAdmin = currentUser.role === 'admin';
+              return `
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <div class="bg-gradient-to-br from-rose-500/10 via-amber-500/10 to-orange-500/10 dark:from-rose-950/40 dark:to-amber-950/30 wow-glass rounded-3xl border border-amber-300/60 dark:border-amber-800/60 p-5 shadow-lg space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                    <button id="profile-idcard-btn" type="button" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+                      <span>🪪 6-d A’zosi Kartasi</span>
+                    </button>
+                        <span class="text-xl">⏳</span>
+                        <div>
+                          <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400">BSB / CHSB Taymeri</div>
+                          <h3 class="font-extrabold text-slate-900 dark:text-white text-base">${escapeHtml(exam.title)}</h3>
+                        </div>
+                      </div>
+                      ${isHomeAdmin ? `<button id="home-edit-bsb-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold">✏️ Tahrirlash</button>` : ''}
+                    </div>
+                    <div class="flex items-center gap-3">
+                      <div class="px-4 py-2 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-amber-200 dark:border-amber-800 text-center">
+                        <div class="text-2xl font-extrabold text-rose-600 dark:text-rose-400">${daysLeft}</div>
+                        <div class="text-[10px] font-bold text-slate-500">KUN</div>
+                      </div>
+                      <div class="px-4 py-2 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-amber-200 dark:border-amber-800 text-center">
+                        <div class="text-2xl font-extrabold text-amber-600 dark:text-amber-400">${hrsLeft}</div>
+                        <div class="text-[10px] font-bold text-slate-500">SOAT</div>
+                      </div>
+                      <div class="text-xs text-slate-700 dark:text-slate-300 flex-1">
+                        <div class="font-bold">📅 Sana: ${escapeHtml(exam.date)}</div>
+                        <div class="text-slate-500 dark:text-slate-400 mt-0.5">📚 Mavzular: ${escapeHtml(exam.topics || '')}</div>
+                      </div>
+                    </div>
+                    ${myBadges.length ? `
+                      <div class="pt-1 flex flex-wrap gap-1.5">
+                        ${myBadges.map(b => `<span class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${b.cls}">${b.icon} ${escapeHtml(b.label)}</span>`).join('')}
+                      </div>
+                    ` : ''}
+                  </div>
+
+                  <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-5 shadow-lg space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                      <div>
+                        <div class="text-[11px] font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Tezkor Sinf So‘rovnomasi</div>
+                        <h3 class="font-extrabold text-slate-900 dark:text-white text-sm mt-0.5">${escapeHtml(qp.question)}</h3>
+                      </div>
+                      ${isHomeAdmin ? `<button id="home-edit-qpoll-btn" type="button" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold shrink-0">✏️ Yangi</button>` : ''}
+                    </div>
+                    <div class="space-y-2">
+                      ${(qp.options || []).map((opt, idx) => {
+                        const cnt = Object.values(qpVotes).filter(v => v === idx).length;
+                        const pct = totalQpVotes ? Math.round((cnt / totalQpVotes) * 100) : 0;
+                        const isMine = myQpChoice === idx;
+                        return `
+                          <button type="button" data-qpoll-opt="${idx}" class="w-full text-left relative overflow-hidden rounded-xl border p-2.5 transition ${isMine ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60'}">
+                            <div class="absolute inset-y-0 left-0 bg-indigo-500/15 transition-all" style="width:${pct}%"></div>
+                            <div class="relative z-10 flex items-center justify-between text-xs font-bold">
+                              <span class="text-slate-800 dark:text-slate-100">${isMine ? '✓ ' : ''}${escapeHtml(opt)}</span>
+                              <span class="text-indigo-600 dark:text-indigo-400">${cnt} (${pct}%)</span>
+                            </div>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+                    <div class="text-[11px] text-slate-400">Jami ovozlar: ${totalQpVotes} ta</div>
+                  </div>
+                </div>
+              `;
+            })()}
+
             <!-- Class Details & Live Widgets -->
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <!-- Sinf qoidalari & Yo'nalishlar -->
@@ -2019,6 +2326,101 @@
           </div>
         `;
 
+        document.getElementById('toggle-sfx-home-btn')?.addEventListener('click', () => {
+          sfxEnabled = !sfxEnabled;
+          try { localStorage.setItem(SFX_KEY, sfxEnabled ? '1' : '0'); } catch (e) {}
+          if (sfxEnabled) playPortalSfx('success');
+          renderActiveTab();
+        });
+        document.getElementById('home-goal-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const today = getTodayDateStr();
+          const gk = currentUser.id + '_' + today;
+          if (!state.dailyGoals) state.dailyGoals = {};
+          const prev = state.dailyGoals[gk] || { done: false };
+          state.dailyGoals[gk] = { text: document.getElementById('home-goal-input').value.trim(), done: prev.done };
+          saveState(); showToast('Bugungi maqsad saqlandi!', 'success');
+        });
+        document.getElementById('home-goal-toggle')?.addEventListener('click', () => {
+          const today = getTodayDateStr();
+          const gk = currentUser.id + '_' + today;
+          if (!state.dailyGoals) state.dailyGoals = {};
+          const prev = state.dailyGoals[gk] || { text: document.getElementById('home-goal-input')?.value.trim() || '', done: false };
+          state.dailyGoals[gk] = { text: prev.text, done: !prev.done };
+          saveState(); renderActiveTab();
+        });
+        document.getElementById('home-award-rivals-btn')?.addEventListener('click', () => {
+          const nowD = new Date();
+          const jan1 = new Date(nowD.getFullYear(), 0, 1);
+          const weekNum = Math.ceil((((nowD - jan1) / 86400000) + jan1.getDay() + 1) / 7);
+          const weekKey = `${nowD.getFullYear()}-W${weekNum}`;
+          if (!state.weeklyRivalsAwarded) state.weeklyRivalsAwarded = {};
+          if (state.weeklyRivalsAwarded[weekKey]) return;
+          const students = state.users.filter(u => u.role !== 'admin').slice().sort((a, b) => (b.points || 0) - (a.points || 0));
+          let winners = 0;
+          for (let i = 0; i + 1 < students.length; i += 2) {
+            const a = students[i], b = students[i + 1];
+            const w = (a.points || 0) >= (b.points || 0) ? a : b;
+            w.coins = (w.coins || 0) + 25;
+            pushNotification(w.id, '⚔️ Haftalik 1v1 Bellashuv g‘olibi! +25 coin oldingiz!');
+            winners++;
+          }
+          state.weeklyRivalsAwarded[weekKey] = true;
+          saveState(); renderActiveTab();
+          showToast(`${winners} ta hafta g‘olibiga +25 coin berildi!`, 'success');
+        });
+
+        document.getElementById('home-edit-bsb-btn')?.addEventListener('click', () => {
+          const ex = state.bsbChsbCountdown || DEFAULT_STATE.bsbChsbCountdown;
+          openModal('BSB / CHSB Taymerini tahrirlash', `
+            <form id="bsb-edit-form" class="space-y-3">
+              <input id="bsb-title" type="text" required value="${escapeHtml(ex.title)}" placeholder="Imtihon nomi" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <input id="bsb-date" type="date" required value="${escapeHtml(ex.date)}" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <input id="bsb-topics" type="text" value="${escapeHtml(ex.topics || '')}" placeholder="Tayyorlanish mavzulari" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Saqlash</button>
+            </form>
+          `);
+          document.getElementById('bsb-edit-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            state.bsbChsbCountdown = {
+              title: document.getElementById('bsb-title').value.trim(),
+              date: document.getElementById('bsb-date').value,
+              topics: document.getElementById('bsb-topics').value.trim()
+            };
+            saveState(); closeModal(); renderActiveTab();
+            showToast('BSB / CHSB taymeri yangilandi!', 'success');
+          });
+        });
+
+        document.getElementById('home-edit-qpoll-btn')?.addEventListener('click', () => {
+          openModal('Yangi Tezkor So‘rovnoma', `
+            <form id="qp-edit-form" class="space-y-3">
+              <input id="qp-q" type="text" required placeholder="Savol matni" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <input id="qp-o1" type="text" required placeholder="1-variant" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <input id="qp-o2" type="text" required placeholder="2-variant" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <input id="qp-o3" type="text" placeholder="3-variant (ixtiyoriy)" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Joylashtirish</button>
+            </form>
+          `);
+          document.getElementById('qp-edit-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const opts = [document.getElementById('qp-o1').value.trim(), document.getElementById('qp-o2').value.trim(), document.getElementById('qp-o3').value.trim()].filter(Boolean);
+            state.quickPoll = { id: 'qp_' + Date.now(), question: document.getElementById('qp-q').value.trim(), options: opts, votes: {} };
+            saveState(); closeModal(); renderActiveTab();
+            showToast('Tezkor so‘rovnoma joylandi!', 'success');
+          });
+        });
+
+        container.querySelectorAll('[data-qpoll-opt]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (!state.quickPoll) return;
+            if (!state.quickPoll.votes) state.quickPoll.votes = {};
+            state.quickPoll.votes[currentUser.id] = Number(btn.getAttribute('data-qpoll-opt'));
+            saveState(); renderActiveTab();
+            showToast('Ovozingiz qabul qilindi!', 'success');
+          });
+        });
+
         container.querySelectorAll('[data-go]').forEach(btn => {
           btn.addEventListener('click', () => {
             activeTab = btn.getAttribute('data-go');
@@ -2035,6 +2437,18 @@
         return 'dm_' + [String(uid1), String(uid2)].sort().join('_');
       }
 
+      let pendingChatFile = null;
+      let pendingChatReply = null;
+      let chatVoiceRecorder = null;
+      let chatVoiceChunks = [];
+      let isRecordingVoice = false;
+      function formatChatBytes(b) {
+        const n = Number(b) || 0;
+        if (n < 1024) return n + ' B';
+        if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+        return (n / 1048576).toFixed(1) + ' MB';
+      }
+
       function renderChat(container) {
         syncCurrentUser();
         const isAdmin = currentUser.role === 'admin';
@@ -2046,7 +2460,6 @@
         if (!state.privateChats) state.privateChats = {};
         const messages = isPublic ? (state.chatMessages || []) : (dmKey ? (state.privateChats[dmKey] || []) : []);
         const otherUsers = state.users.filter(u => u.id !== currentUser.id);
-        const canSendPrivate = isAdmin || Boolean(currentUser.canPrivateChat);
 
         container.innerHTML = `
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[calc(100vh-11.5rem)] min-h-[500px] animate-fade-up">
@@ -2110,9 +2523,10 @@
                     </p>
                   </div>
                 </div>
-                ${(isAdmin && isPublic) ? `<button id="clear-chat-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 transition flex items-center gap-1.5">
-                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Tozalash
-                </button>` : ''}
+                ${isAdmin ? (isPublic
+                  ? `<button id="clear-chat-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 transition flex items-center gap-1.5"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Ochiq chatni tozalash</button>`
+                  : `<button id="clear-dm-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 transition flex items-center gap-1.5"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Suhbatni tozalash</button>`
+                ) : ''}
               </div>
 
               <div id="chat-messages" class="flex-1 overflow-y-auto p-5 space-y-3 bg-slate-50/40 dark:bg-slate-950/40">
@@ -2135,34 +2549,82 @@
                           </button>
                           <div class="flex items-center gap-2">
                             <span class="text-[10px] font-mono ${isMine ? 'text-indigo-200' : 'text-slate-400'}">${escapeHtml(msg.time)}</span>
-                            ${(isAdmin && isPublic) ? `<button type="button" data-del-msg="${msg.id}" class="text-[10px] ${isMine ? 'text-rose-200 hover:text-white' : 'text-rose-400 hover:text-rose-600'}" title="O‘chirish">✕</button>` : ''}
+                            <button type="button" data-reply-msg="${msg.id}" class="text-[11px] ${isMine ? 'text-indigo-200 hover:text-white' : 'text-slate-400 hover:text-indigo-600'}" title="Javob berish">↩️</button>
+                            ${isAdmin ? `<button type="button" ${isPublic ? `data-del-msg="${msg.id}"` : `data-del-dm="${dmKey}::${msg.id}"`} class="text-[10px] ${isMine ? 'text-rose-200 hover:text-white' : 'text-rose-400 hover:text-rose-600'}" title="O‘chirish">✕</button>` : ''}
                           </div>
                         </div>
-                        <p class="text-sm leading-relaxed break-words">${escapeHtml(msg.text)}</p>
+                        ${msg.replyTo ? `
+                          <div class="mb-1.5 px-2.5 py-1.5 rounded-xl text-[11px] border-l-2 ${isMine ? 'bg-white/15 border-white/60 text-indigo-100' : 'bg-slate-100 dark:bg-slate-900 border-indigo-500 text-slate-600 dark:text-slate-300'}">
+                            <div class="font-bold">${escapeHtml(msg.replyTo.senderName)}</div>
+                            <div class="truncate opacity-85">${escapeHtml(msg.replyTo.text)}</div>
+                          </div>
+                        ` : ''}
+                        ${msg.audio && msg.audio.dataUrl ? `
+                          <div class="mb-1.5">
+                            <audio controls src="${msg.audio.dataUrl}" class="h-8 max-w-[230px]"></audio>
+                          </div>
+                        ` : ''}
+                        ${msg.file && msg.file.dataUrl ? (
+                          String(msg.file.type || '').startsWith('image/')
+                            ? `<div class="mb-1.5 space-y-1">
+                                 <a href="${msg.file.dataUrl}" download="${escapeHtml(msg.file.name || 'rasm.png')}" class="block overflow-hidden rounded-xl border border-black/10">
+                                   <img src="${msg.file.dataUrl}" alt="${escapeHtml(msg.file.name || 'rasm')}" class="max-h-56 w-auto rounded-xl object-contain bg-black/5" />
+                                 </a>
+                                 <a href="${msg.file.dataUrl}" download="${escapeHtml(msg.file.name || 'rasm.png')}" class="inline-flex items-center gap-1 text-[11px] font-bold underline opacity-90">⬇️ ${escapeHtml(msg.file.name || 'Yuklab olish')} (${formatChatBytes(msg.file.size)})</a>
+                               </div>`
+                            : `<a href="${msg.file.dataUrl}" download="${escapeHtml(msg.file.name || 'fayl')}" class="mb-1.5 flex items-center gap-2.5 p-2.5 rounded-xl border ${isMine ? 'bg-white/15 border-white/25 text-white hover:bg-white/20' : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100'} transition">
+                                 <span class="text-xl shrink-0">📄</span>
+                                 <div class="min-w-0 flex-1">
+                                   <div class="text-xs font-bold truncate">${escapeHtml(msg.file.name || 'Fayl')}</div>
+                                   <div class="text-[10px] opacity-75">${formatChatBytes(msg.file.size)} • Yuklab olish</div>
+                                 </div>
+                                 <span class="text-xs font-extrabold shrink-0">⬇️</span>
+                               </a>`
+                        ) : ''}
+                        ${msg.text ? `<p class="text-sm leading-relaxed break-words">${escapeHtml(msg.text)}</p>` : ''}
+                        <div class="mt-1.5 flex flex-wrap items-center gap-1">
+                          ${['❤️', '👍', '😂', '🔥'].map(em => {
+                            const rArr = (msg.reactions && Array.isArray(msg.reactions[em])) ? msg.reactions[em] : [];
+                            const hasMe = rArr.includes(currentUser.id);
+                            return `<button type="button" data-react-msg="${msg.id}::${em}" class="px-1.5 py-0.5 rounded-full text-[10px] font-bold transition ${hasMe ? (isMine ? 'bg-white text-indigo-700' : 'bg-indigo-600 text-white') : (isMine ? 'bg-white/15 text-white/80 hover:bg-white/25' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200')}">${em}${rArr.length ? ' ' + rArr.length : ''}</button>`;
+                          }).join('')}
+                        </div>
                       </div>
                     </div>
                   `;
                 }).join('')}
               </div>
 
-              ${currentUser.chatMuted ? `
-                <div class="p-4 border-t border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-center text-xs font-bold text-rose-600 dark:text-rose-400">
-                  🔇 Founder sizga chatda yozishni vaqtincha cheklagan.
+              <div id="chat-reply-preview" class="${pendingChatReply ? '' : 'hidden'} px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-800/80 flex items-center justify-between gap-2 text-xs">
+                <div class="min-w-0">
+                  <span class="font-bold text-indigo-600 dark:text-indigo-400">↩️ ${pendingChatReply ? escapeHtml(pendingChatReply.senderName) : ''}:</span>
+                  <span class="text-slate-600 dark:text-slate-300 truncate ml-1">${pendingChatReply ? escapeHtml(pendingChatReply.text) : ''}</span>
                 </div>
-              ` : (!isPublic && !canSendPrivate) ? `
-                <div class="p-4 border-t border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-center text-xs font-bold text-amber-700 dark:text-amber-300">
-                  🔒 Shaxsiy (1v1) chatda yozish uchun Founder ruxsati kerak.
+                <button id="chat-reply-clear" type="button" class="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-700 font-bold shrink-0">✕</button>
+              </div>
+              <div id="chat-file-preview" class="${pendingChatFile ? '' : 'hidden'} px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-indigo-50/70 dark:bg-indigo-950/30 flex items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span>📎</span>
+                  <span id="chat-file-name" class="font-bold text-slate-800 dark:text-slate-200 truncate">${pendingChatFile ? escapeHtml(pendingChatFile.name) : ''}</span>
+                  <span id="chat-file-size" class="text-slate-500 shrink-0">${pendingChatFile ? formatChatBytes(pendingChatFile.size) : ''}</span>
                 </div>
-              ` : `
-                <form id="chat-form" class="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2.5">
-                  <input id="chat-input" type="text" placeholder="${isPublic ? 'Ochiq chatga xabar yozing...' : `${escapeHtml(peerUser.fullName)}ga shaxsiy xabar yozing...`}" autocomplete="off"
-                    class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                  <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center gap-1.5 transition shrink-0">
-                    <span>Yuborish</span>
-                    <i data-lucide="send" class="w-4 h-4"></i>
-                  </button>
-                </form>
-              `}
+                <button id="chat-file-clear" type="button" class="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-700 font-bold">✕</button>
+              </div>
+              <form id="chat-form" class="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2">
+                <input id="chat-file-input" type="file" class="hidden" />
+                <button id="chat-attach-btn" type="button" title="Fayl biriktirish" class="p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition shrink-0">
+                  <i data-lucide="paperclip" class="w-4 h-4"></i>
+                </button>
+                <button id="chat-voice-btn" type="button" title="Ovozli xabar" class="p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 ${isRecordingVoice ? 'bg-rose-600 text-white animate-pulse' : 'bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'} transition shrink-0">
+                  <i data-lucide="mic" class="w-4 h-4"></i>
+                </button>
+                <input id="chat-input" type="text" placeholder="${isPublic ? 'Ochiq chatga xabar yoki fayl yuboring...' : `${escapeHtml(peerUser.fullName)}ga xabar yoki fayl yuboring...`}" autocomplete="off"
+                  class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center gap-1.5 transition shrink-0">
+                  <span>Yuborish</span>
+                  <i data-lucide="send" class="w-4 h-4"></i>
+                </button>
+              </form>
             </div>
           </div>
         `;
@@ -2184,19 +2646,144 @@
         const box = document.getElementById('chat-messages');
         if (box) box.scrollTop = box.scrollHeight;
 
+        const handlePickedChatFile = (file) => {
+          if (!file) return;
+          if (file.size > 10 * 1024 * 1024) {
+            showToast('Fayl hajmi 10 MB dan oshmasligi kerak!', 'warning');
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            pendingChatFile = { name: file.name || 'fayl', type: file.type || 'application/octet-stream', size: file.size || 0, dataUrl: reader.result };
+            const prev = document.getElementById('chat-file-preview');
+            const fn = document.getElementById('chat-file-name');
+            const fs = document.getElementById('chat-file-size');
+            if (prev) prev.classList.remove('hidden');
+            if (fn) fn.textContent = pendingChatFile.name;
+            if (fs) fs.textContent = formatChatBytes(pendingChatFile.size);
+          };
+          reader.readAsDataURL(file);
+        };
+
+        document.getElementById('chat-attach-btn')?.addEventListener('click', () => {
+          document.getElementById('chat-file-input')?.click();
+        });
+        document.getElementById('chat-file-input')?.addEventListener('change', (e) => {
+          handlePickedChatFile(e.target.files && e.target.files[0]);
+        });
+        document.getElementById('chat-reply-clear')?.addEventListener('click', () => {
+          pendingChatReply = null;
+          document.getElementById('chat-reply-preview')?.classList.add('hidden');
+        });
+        container.querySelectorAll('[data-reply-msg]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const mid = btn.getAttribute('data-reply-msg');
+            const m = messages.find(x => x.id === mid);
+            if (!m) return;
+            pendingChatReply = {
+              id: m.id,
+              senderName: m.senderName,
+              text: m.text || (m.file ? '📎 ' + m.file.name : (m.audio ? '🎤 Ovozli xabar' : ''))
+            };
+            renderActiveTab();
+            document.getElementById('chat-input')?.focus();
+          });
+        });
+        container.querySelectorAll('[data-react-msg]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const [mid, em] = btn.getAttribute('data-react-msg').split('::');
+            const m = messages.find(x => x.id === mid);
+            if (!m) return;
+            if (!m.reactions) m.reactions = {};
+            if (!Array.isArray(m.reactions[em])) m.reactions[em] = [];
+            const idx = m.reactions[em].indexOf(currentUser.id);
+            if (idx >= 0) m.reactions[em].splice(idx, 1);
+            else m.reactions[em].push(currentUser.id);
+            saveState();
+            refreshChatViewPreservingInput();
+          });
+        });
+        document.getElementById('chat-voice-btn')?.addEventListener('click', async () => {
+          if (isRecordingVoice && chatVoiceRecorder) {
+            isRecordingVoice = false;
+            chatVoiceRecorder.stop();
+            return;
+          }
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            chatVoiceChunks = [];
+            chatVoiceRecorder = new MediaRecorder(stream);
+            isRecordingVoice = true;
+            renderActiveTab();
+            showToast('🎤 Ovoz yozilmoqda... To‘xtatish uchun yana bosing', 'info');
+            chatVoiceRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) chatVoiceChunks.push(ev.data); };
+            chatVoiceRecorder.onstop = () => {
+              stream.getTracks().forEach(t => t.stop());
+              const blob = new Blob(chatVoiceChunks, { type: 'audio/webm' });
+              const reader = new FileReader();
+              reader.onload = () => {
+                const audioObj = { dataUrl: reader.result };
+                if (isPublic) {
+                  const newMsg = { id: 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId: currentUser.id, senderName: currentUser.fullName, role: currentUser.role, text: '', audio: audioObj, replyTo: pendingChatReply, reactions: {}, time: formatRealTime(new Date()) };
+                  pendingChatReply = null;
+                  state.chatMessages.push(newMsg);
+                  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+                  if (IS_HTTP) fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newMsg) }).catch(() => {});
+                } else if (peerUser && dmKey) {
+                  const dmMsg = { id: 'dm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId: currentUser.id, fromId: currentUser.id, toId: peerUser.id, senderName: currentUser.fullName, role: currentUser.role, text: '', audio: audioObj, replyTo: pendingChatReply, reactions: {}, time: formatRealTime(new Date()) };
+                  pendingChatReply = null;
+                  if (!state.privateChats[dmKey]) state.privateChats[dmKey] = [];
+                  state.privateChats[dmKey].push(dmMsg);
+                  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+                  if (IS_HTTP) { fetch('/api/dm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairKey: dmKey, msg: dmMsg }) }).catch(() => {}); saveState(); }
+                }
+                renderActiveTab();
+              };
+              reader.readAsDataURL(blob);
+            };
+            chatVoiceRecorder.start();
+          } catch (err) {
+            isRecordingVoice = false;
+            showToast('Mikrofonga ruxsat berilmadi', 'error');
+          }
+        });
+        document.getElementById('chat-file-clear')?.addEventListener('click', () => {
+          pendingChatFile = null;
+          const prev = document.getElementById('chat-file-preview');
+          const fi = document.getElementById('chat-file-input');
+          if (prev) prev.classList.add('hidden');
+          if (fi) fi.value = '';
+        });
+        const chatMessagesBox = document.getElementById('chat-messages');
+        if (chatMessagesBox) {
+          chatMessagesBox.addEventListener('dragover', (e) => { e.preventDefault(); chatMessagesBox.classList.add('ring-2', 'ring-indigo-400'); });
+          chatMessagesBox.addEventListener('dragleave', () => { chatMessagesBox.classList.remove('ring-2', 'ring-indigo-400'); });
+          chatMessagesBox.addEventListener('drop', (e) => {
+            e.preventDefault();
+            chatMessagesBox.classList.remove('ring-2', 'ring-indigo-400');
+            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) handlePickedChatFile(e.dataTransfer.files[0]);
+          });
+        }
+        document.getElementById('chat-input')?.addEventListener('paste', (e) => {
+          const items = e.clipboardData && e.clipboardData.items;
+          if (!items) return;
+          for (const it of items) {
+            if (it.kind === 'file') {
+              const f = it.getAsFile();
+              if (f) { handlePickedChatFile(f); break; }
+            }
+          }
+        });
+
         document.getElementById('chat-form')?.addEventListener('submit', (e) => {
           e.preventDefault();
-          if (currentUser.chatMuted) {
-            showToast('Founder sizga chatda yozishni cheklagan!', 'error');
-            return;
-          }
-          if (!isPublic && !canSendPrivate) {
-            showToast('Shaxsiy (1v1) chatda yozish uchun Founder ruxsati kerak!', 'warning');
-            return;
-          }
           const inp = document.getElementById('chat-input');
           const text = inp.value.trim();
-          if (!text) return;
+          const attachedFile = pendingChatFile ? { ...pendingChatFile } : null;
+          const replyObj = pendingChatReply ? { ...pendingChatReply } : null;
+          if (!text && !attachedFile) return;
+          pendingChatFile = null;
+          pendingChatReply = null;
 
           if (isPublic) {
             const newMsg = {
@@ -2205,6 +2792,9 @@
               senderName: currentUser.fullName,
               role: currentUser.role,
               text,
+              file: attachedFile,
+              replyTo: replyObj,
+              reactions: {},
               time: formatRealTime(new Date())
             };
             state.chatMessages.push(newMsg);
@@ -2225,6 +2815,9 @@
               senderName: currentUser.fullName,
               role: currentUser.role,
               text,
+              file: attachedFile,
+              replyTo: replyObj,
+              reactions: {},
               time: formatRealTime(new Date())
             };
             if (!state.privateChats) state.privateChats = {};
@@ -2250,6 +2843,29 @@
             saveState({ _forceClearChat: true });
             renderActiveTab();
             showToast('Chat tozalandi', 'info');
+          });
+          document.getElementById('clear-dm-btn')?.addEventListener('click', () => {
+            if (!dmKey) return;
+            if (state.privateChats) state.privateChats[dmKey] = [];
+            if (IS_HTTP) {
+              fetch('/api/dm/manage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairKey: dmKey, clearAll: true }) }).catch(() => {});
+            }
+            saveState({ _forceClearDmKey: dmKey });
+            renderActiveTab();
+            showToast('Shaxsiy suhbat tozalandi', 'info');
+          });
+          document.querySelectorAll('[data-del-dm]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const [pk, mid] = btn.getAttribute('data-del-dm').split('::');
+              if (state.privateChats && Array.isArray(state.privateChats[pk])) {
+                state.privateChats[pk] = state.privateChats[pk].filter(m => m.id !== mid);
+              }
+              if (IS_HTTP) {
+                fetch('/api/dm/manage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairKey: pk, msgId: mid }) }).catch(() => {});
+              }
+              saveState({ _deletedDmIds: [mid] });
+              renderActiveTab();
+            });
           });
           document.querySelectorAll('[data-del-msg]').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -7122,6 +7738,204 @@
       }
 
       // 7. MASLAHAT BERISH SECTION
+      function renderForum(container) {
+        const posts = (state.forumPosts || []).slice().reverse();
+        container.innerHTML = `
+          <div class="max-w-4xl mx-auto space-y-5 animate-fade-up">
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border p-5 shadow-lg">
+              <div>
+                <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">❓ Sinf Savol-Javob (Forum)</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Tushunmagan savolingizni bering — eng yaxshi javob muallifiga +10 coin!</p>
+              </div>
+              <button id="forum-ask-btn" type="button" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">+ Savol berish</button>
+            </div>
+            <div class="space-y-4">
+              ${posts.map(p => {
+                const hasAccepted = (p.answers || []).some(a => a.accepted);
+                const canAccept = !hasAccepted && (p.authorId === currentUser.id || currentUser.role === 'admin');
+                return `
+                  <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200 dark:border-slate-800 p-5 shadow-md space-y-3">
+                    <div class="flex items-start justify-between gap-2">
+                      <div>
+                        <span class="px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold">${escapeHtml(p.subject)}</span>
+                        <h3 class="text-base font-extrabold text-slate-900 dark:text-white mt-1">${escapeHtml(p.title)}</h3>
+                        <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">${escapeHtml(p.text)}</p>
+                      </div>
+                      <span class="text-[11px] text-slate-400 shrink-0">${escapeHtml(p.authorName)} • ${escapeHtml(p.createdAt)}</span>
+                    </div>
+                    <div class="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      ${(p.answers || []).map(a => `
+                        <div class="p-3 rounded-2xl text-xs ${a.accepted ? 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800' : 'bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700'} flex items-start justify-between gap-2">
+                          <div>
+                            <div class="font-bold text-slate-800 dark:text-slate-200">${escapeHtml(a.authorName)} ${a.accepted ? '<span class="text-emerald-600 ml-1">✓ Eng yaxshi javob (+10 🪙)</span>' : ''}</div>
+                            <p class="text-slate-600 dark:text-slate-300 mt-0.5">${escapeHtml(a.text)}</p>
+                          </div>
+                          ${(canAccept && a.authorId !== p.authorId) ? `<button type="button" data-acc-ans="${p.id}::${a.id}" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold shrink-0">✓ Eng yaxshi</button>` : ''}
+                        </div>
+                      `).join('')}
+                    </div>
+                    <form data-ans-form="${p.id}" class="flex gap-2">
+                      <input type="text" required placeholder="Javobingizni yozing..." class="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                      <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">Javob berish</button>
+                    </form>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+        document.getElementById('forum-ask-btn')?.addEventListener('click', () => {
+          openModal('Yangi savol berish', `
+            <form id="f-ask-form" class="space-y-3">
+              <input id="fa-subj" type="text" required placeholder="Fan (masalan: C++, Matematika)" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <input id="fa-title" type="text" required placeholder="Savol sarlavhasi" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <textarea id="fa-text" rows="3" required placeholder="Batafsil tushuntiring..." class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm"></textarea>
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Joylashtirish</button>
+            </form>
+          `);
+          document.getElementById('f-ask-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (!state.forumPosts) state.forumPosts = [];
+            state.forumPosts.push({
+              id: 'fp_' + Date.now(),
+              authorId: currentUser.id,
+              authorName: currentUser.fullName,
+              subject: document.getElementById('fa-subj').value.trim(),
+              title: document.getElementById('fa-title').value.trim(),
+              text: document.getElementById('fa-text').value.trim(),
+              createdAt: formatRealTime(new Date()),
+              answers: []
+            });
+            saveState(); closeModal(); renderActiveTab();
+            showToast('Savolingiz joylandi!', 'success');
+          });
+        });
+        container.querySelectorAll('[data-ans-form]').forEach(f => {
+          f.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const pid = f.getAttribute('data-ans-form');
+            const inp = f.querySelector('input');
+            const val = inp.value.trim();
+            if (!val) return;
+            const post = (state.forumPosts || []).find(x => x.id === pid);
+            if (!post) return;
+            if (!post.answers) post.answers = [];
+            post.answers.push({ id: 'fa_' + Date.now(), authorId: currentUser.id, authorName: currentUser.fullName, text: val, time: formatRealTime(new Date()), accepted: false });
+            saveState(); renderActiveTab();
+          });
+        });
+        container.querySelectorAll('[data-acc-ans]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const [pid, aid] = btn.getAttribute('data-acc-ans').split('::');
+            const post = (state.forumPosts || []).find(x => x.id === pid);
+            if (!post) return;
+            const ans = (post.answers || []).find(a => a.id === aid);
+            if (!ans || ans.accepted) return;
+            ans.accepted = true;
+            const au = state.users.find(u => u.id === ans.authorId);
+            if (au) { au.coins = (au.coins || 0) + 10; pushNotification(au.id, '✓ Javobingiz eng yaxshi deb topildi! +10 coin'); }
+            saveState(); renderActiveTab();
+            showToast('Eng yaxshi javob belgilandi (+10 coin)!', 'success');
+          });
+        });
+      }
+
+      function renderGazeta(container) {
+        const isAdmin = currentUser.role === 'admin';
+        const arts = (state.gazetaArticles || []).slice().reverse().filter(a => a.approved || isAdmin || a.authorId === currentUser.id);
+        container.innerHTML = `
+          <div class="max-w-4xl mx-auto space-y-5 animate-fade-up">
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border p-5 shadow-lg">
+              <div>
+                <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">📰 6-d Sinf Gazetasi</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">O‘quvchilar maqolalari, hikoyalar va IT/Matematika faktlari (Founder tasdiqlasa +15 coin!)</p>
+              </div>
+              <button id="gazeta-write-btn" type="button" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">✍️ Maqola yozish</button>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${arts.map(a => {
+                const likes = Array.isArray(a.likes) ? a.likes : [];
+                const liked = likes.includes(currentUser.id);
+                return `
+                  <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200 dark:border-slate-800 p-5 shadow-md flex flex-col justify-between space-y-3">
+                    <div>
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 text-[10px] font-extrabold">${escapeHtml(a.category)}</span>
+                        ${!a.approved ? '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">⏳ Tasdiqlanmoqda</span>' : `<span class="text-[11px] text-slate-400">${escapeHtml(a.date)}</span>`}
+                      </div>
+                      <h3 class="text-base font-extrabold text-slate-900 dark:text-white mt-2">${escapeHtml(a.title)}</h3>
+                      <p class="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">${escapeHtml(a.text)}</p>
+                    </div>
+                    <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
+                      <span class="font-bold text-slate-500">✍️ ${escapeHtml(a.authorName)}</span>
+                      <div class="flex items-center gap-2">
+                        ${a.approved ? `<button type="button" data-gaz-like="${a.id}" class="px-2.5 py-1 rounded-xl font-bold ${liked ? 'bg-rose-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">❤️ ${likes.length}</button>` : ''}
+                        ${(isAdmin && !a.approved) ? `<button type="button" data-gaz-app="${a.id}" class="px-2.5 py-1 rounded-xl bg-emerald-600 text-white font-bold">✅ Tasdiqlash</button>` : ''}
+                        ${isAdmin ? `<button type="button" data-gaz-del="${a.id}" class="px-2 py-1 rounded-xl bg-rose-100 text-rose-700 font-bold">✕</button>` : ''}
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+        document.getElementById('gazeta-write-btn')?.addEventListener('click', () => {
+          openModal('Sinf gazetasiga maqola yozish', `
+            <form id="gaz-form" class="space-y-3">
+              <input id="gz-cat" type="text" required placeholder="Bo‘lim (IT, Sport, Tarix, Hikoya)" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <input id="gz-title" type="text" required placeholder="Sarlavha" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm" />
+              <textarea id="gz-text" rows="4" required placeholder="Maqola matni..." class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-sm"></textarea>
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-sm">Yuborish</button>
+            </form>
+          `);
+          document.getElementById('gaz-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (!state.gazetaArticles) state.gazetaArticles = [];
+            state.gazetaArticles.push({
+              id: 'ga_' + Date.now(),
+              authorId: currentUser.id,
+              authorName: currentUser.fullName,
+              category: document.getElementById('gz-cat').value.trim(),
+              title: document.getElementById('gz-title').value.trim(),
+              text: document.getElementById('gz-text').value.trim(),
+              date: getTodayDateStr(),
+              approved: isAdmin,
+              likes: []
+            });
+            saveState(); closeModal(); renderActiveTab();
+            showToast(isAdmin ? 'Maqola chop etildi!' : 'Maqola Founder tasdiqlashiga yuborildi!', 'success');
+          });
+        });
+        container.querySelectorAll('[data-gaz-like]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const a = (state.gazetaArticles || []).find(x => x.id === btn.getAttribute('data-gaz-like'));
+            if (!a) return;
+            if (!Array.isArray(a.likes)) a.likes = [];
+            const i = a.likes.indexOf(currentUser.id);
+            if (i >= 0) a.likes.splice(i, 1); else a.likes.push(currentUser.id);
+            saveState(); renderActiveTab();
+          });
+        });
+        container.querySelectorAll('[data-gaz-app]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const a = (state.gazetaArticles || []).find(x => x.id === btn.getAttribute('data-gaz-app'));
+            if (!a) return;
+            a.approved = true;
+            const u = state.users.find(x => x.id === a.authorId);
+            if (u) { u.coins = (u.coins || 0) + 15; pushNotification(u.id, '📰 Maqolangiz Sinf Gazetasida chop etildi! +15 coin'); }
+            saveState(); renderActiveTab();
+            showToast('Maqola tasdiqlandi (+15 coin)!', 'success');
+          });
+        });
+        container.querySelectorAll('[data-gaz-del]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.gazetaArticles = (state.gazetaArticles || []).filter(x => x.id !== btn.getAttribute('data-gaz-del'));
+            saveState(); renderActiveTab();
+          });
+        });
+      }
+
       function renderMaslahat(container) {
         container.innerHTML = `
           <div class="max-w-2xl mx-auto space-y-6 animate-fade-up">
@@ -7302,6 +8116,20 @@
                         ${onlineDotHtml(currentUser.id)}
                       </p>
                       ${currentUser.bio ? `<p class="text-xs text-slate-700 dark:text-slate-300 mt-1.5 max-w-xl">"${escapeHtml(currentUser.bio)}"</p>` : ''}
+                      ${(() => {
+                        const badges = getUserBadges(currentUser);
+                        const attDays = Object.values(state.attendance || {});
+                        const pCnt = attDays.filter(d => d[currentUser.id] === 'present').length;
+                        const lCnt = attDays.filter(d => d[currentUser.id] === 'late').length;
+                        const aCnt = attDays.filter(d => d[currentUser.id] === 'absent').length;
+                        return `
+                          <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                            <span class="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-extrabold">🔥 ${currentUser.streak || 1} kun</span>
+                            ${badges.map(b => `<span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${b.cls}">${b.icon} ${escapeHtml(b.label)}</span>`).join('')}
+                            ${currentUser.role !== 'admin' ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold">📋 Davomat: ✅${pCnt} ⏰${lCnt} ❌${aCnt}</span>` : ''}
+                          </div>
+                        `;
+                      })()}
                     </div>
                   </div>
                   <div class="flex items-center gap-2">
@@ -7560,6 +8388,47 @@
         `;
 
         attachCfGraphListeners(container, currentUser);
+        document.getElementById('profile-idcard-btn')?.addEventListener('click', () => {
+          openModal('🪪 Raqamli 6-d A’zosi Kartasi', `
+            <div class="space-y-4 text-center">
+              <canvas id="id-card-canvas" width="640" height="360" class="w-full rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700"></canvas>
+              <a id="id-card-dl" download="6d-azosi-${escapeHtml(currentUser.login)}.png" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-xs cursor-pointer">⬇️ PNG yuklab olish</a>
+            </div>
+          `);
+          const cv = document.getElementById('id-card-canvas');
+          if (cv) {
+            const ctx = cv.getContext('2d');
+            const grad = ctx.createLinearGradient(0, 0, 640, 360);
+            grad.addColorStop(0, '#1e1b4b');
+            grad.addColorStop(0.5, '#4338ca');
+            grad.addColorStop(1, '#7c3aed');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 640, 360);
+            ctx.fillStyle = 'rgba(255,255,255,0.08)';
+            ctx.beginPath(); ctx.arc(560, 60, 120, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#fde68a';
+            ctx.font = 'bold 18px Inter, sans-serif';
+            ctx.fillText('6-D SINF RASMIY A’ZOLIK KARTASI', 36, 52);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 34px Inter, sans-serif';
+            ctx.fillText(currentUser.fullName, 36, 125);
+            ctx.fillStyle = '#c7d2fe';
+            ctx.font = '18px monospace';
+            ctx.fillText('@' + currentUser.login + '  •  ' + cfRank.title, 36, 160);
+            ctx.fillStyle = 'rgba(255,255,255,0.14)';
+            ctx.fillRect(36, 195, 568, 95);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 20px Inter, sans-serif';
+            ctx.fillText('Reyting: ' + myRank + '   |   Ball: ' + (currentUser.points || 0), 56, 232);
+            ctx.fillText('Coin: ' + (currentUser.coins || 0) + '   |   Streak: ' + (currentUser.streak || 1) + ' kun', 56, 268);
+            ctx.fillStyle = '#e0e7ff';
+            ctx.font = '14px Inter, sans-serif';
+            ctx.fillText('Sinf kodi: 6-d  •  2026–2027', 36, 330);
+            const dl = document.getElementById('id-card-dl');
+            if (dl) dl.href = cv.toDataURL('image/png');
+          }
+        });
+
         container.querySelectorAll('[data-prof-tab]').forEach(btn => {
           btn.addEventListener('click', () => {
             profileSubTab = btn.getAttribute('data-prof-tab');
@@ -7736,8 +8605,9 @@
                   <p class="text-xs text-slate-500 dark:text-slate-400">Yangi login va parollar yarating yoki mavjudlarini boshqaring</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2 shrink-0">
-                  <button id="admin-all-private-on" type="button" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">💬 Hammaga Private ochish</button>
-                  <button id="admin-all-private-off" type="button" class="px-3 py-2 rounded-xl bg-slate-600 hover:bg-slate-700 text-white text-xs font-bold">🔒 Hammaga yopish</button>
+                  <button id="admin-clear-all-chats-btn" type="button" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Hamma xabarlarni o‘chirish
+                  </button>
                   <button id="admin-add-user-btn" type="button" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
                     <i data-lucide="user-plus" class="w-4 h-4"></i> Odam qo‘shish
                   </button>
@@ -7771,7 +8641,6 @@
                           ${u.login !== 'Admin' ? `
                             <div class="inline-flex items-center gap-1.5">
                               <button type="button" data-sub-user="${u.id}" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold">Obuna (${getUserPlan(u).id.toUpperCase()})</button>
-                              <button type="button" data-toggle-private="${u.id}" class="px-2.5 py-1 rounded-lg ${u.canPrivateChat ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'} text-xs font-bold">${u.canPrivateChat ? '💬 Private: Bor' : '🔒 Private: Yo‘q'}</button>
                               <button type="button" data-toggle-admin="${u.id}" class="px-2.5 py-1 rounded-lg ${u.role === 'admin' ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300' : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 hover:bg-amber-100'} text-xs font-bold">
                                 ${u.role === 'admin' ? 'O‘quvchi qilish' : 'Admin qilish'}
                               </button>
@@ -7817,6 +8686,43 @@
                 </div>
               </div>
             </div>
+            <!-- Bugungi Sinf Davomati -->
+            ${(() => {
+              const today = getTodayDateStr();
+              if (!state.attendance) state.attendance = {};
+              const todayAtt = state.attendance[today] || {};
+              const students = state.users.filter(u => u.role !== 'admin');
+              const bonusDone = Boolean((state.attendanceBonusDays || {})[today]);
+              return `
+                <div class="bg-white/85 dark:bg-slate-900/80 wow-glass rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-5 shadow-lg space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 class="font-bold text-slate-900 dark:text-white text-sm">📋 Bugungi Sinf Davomati (${today})</h3>
+                      <p class="text-xs text-slate-500 dark:text-slate-400">O‘quvchilarning darsga kelganini belgilang</p>
+                    </div>
+                    <button id="adm-att-bonus-btn" type="button" ${bonusDone ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl text-xs font-bold ${bonusDone ? 'bg-emerald-100 text-emerald-700 opacity-70' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
+                      ${bonusDone ? '✓ Bugungi +5 coin berilgan' : '🎁 Kelganlarga +5 coin'}
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto">
+                    ${students.map(u => {
+                      const st = todayAtt[u.id] || '';
+                      return `
+                        <div class="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+                          <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${escapeHtml(u.fullName)}</span>
+                          <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" data-att="${u.id}::present" class="px-2 py-1 rounded-lg font-bold ${st==='present' ? 'bg-emerald-600 text-white' : 'bg-white dark:bg-slate-900 text-slate-500'}">✅</button>
+                            <button type="button" data-att="${u.id}::late" class="px-2 py-1 rounded-lg font-bold ${st==='late' ? 'bg-amber-500 text-white' : 'bg-white dark:bg-slate-900 text-slate-500'}">⏰</button>
+                            <button type="button" data-att="${u.id}::absent" class="px-2 py-1 rounded-lg font-bold ${st==='absent' ? 'bg-rose-600 text-white' : 'bg-white dark:bg-slate-900 text-slate-500'}">❌</button>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              `;
+            })()}
+
             <div class="text-right pt-2">
               <a href="https://www.youtube.com/shorts" target="_blank" rel="noopener noreferrer" class="text-[11px] font-semibold text-slate-400 hover:text-indigo-500 transition">Chess</a>
             </div>
@@ -7855,24 +8761,12 @@
         });
 
         document.getElementById('admin-add-user-btn')?.addEventListener('click', openAddUserModal);
-        document.getElementById('admin-all-private-on')?.addEventListener('click', () => {
-          state.users.forEach(u => { if (u.role !== 'admin') u.canPrivateChat = true; });
-          saveState(); renderActiveTab();
-          showToast('Barcha o‘quvchilar uchun 1v1 Private chat ochildi!', 'success');
-        });
-        document.getElementById('admin-all-private-off')?.addEventListener('click', () => {
-          state.users.forEach(u => { if (u.role !== 'admin') u.canPrivateChat = false; });
-          saveState(); renderActiveTab();
-          showToast('Barcha o‘quvchilar uchun 1v1 Private chat yopildi!', 'info');
-        });
-        document.querySelectorAll('[data-toggle-private]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            const u = state.users.find(x => x.id === btn.getAttribute('data-toggle-private'));
-            if (!u) return;
-            u.canPrivateChat = !u.canPrivateChat;
-            saveState(); renderActiveTab();
-            showToast(`${u.fullName}: 1v1 Private chat ${u.canPrivateChat ? 'yoqildi 💬' : 'yopildi 🔒'}`, 'info');
-          });
+        document.getElementById('admin-clear-all-chats-btn')?.addEventListener('click', () => {
+          state.chatMessages = [];
+          state.privateChats = {};
+          saveState({ _forceClearAllChats: true });
+          renderActiveTab();
+          showToast('Barcha ochiq va 1v1 xabarlar o‘chirildi!', 'success');
         });
         document.querySelectorAll('[data-toggle-admin]').forEach(btn => {
           btn.addEventListener('click', () => {
@@ -7883,6 +8777,32 @@
             renderActiveTab();
             showToast(`${u.fullName} endi ${u.role === 'admin' ? 'Admin' : 'O‘quvchi'}!`, 'success');
           });
+        });
+        container.querySelectorAll('[data-att]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const [uid, st] = btn.getAttribute('data-att').split('::');
+            const today = getTodayDateStr();
+            if (!state.attendance) state.attendance = {};
+            if (!state.attendance[today]) state.attendance[today] = {};
+            state.attendance[today][uid] = st;
+            saveState(); renderActiveTab();
+          });
+        });
+        document.getElementById('adm-att-bonus-btn')?.addEventListener('click', () => {
+          const today = getTodayDateStr();
+          if (!state.attendanceBonusDays) state.attendanceBonusDays = {};
+          if (state.attendanceBonusDays[today]) return;
+          const todayAtt = (state.attendance || {})[today] || {};
+          let cnt = 0;
+          state.users.forEach(u => {
+            if (u.role !== 'admin' && todayAtt[u.id] === 'present') {
+              u.coins = (u.coins || 0) + 5;
+              cnt++;
+            }
+          });
+          state.attendanceBonusDays[today] = true;
+          saveState(); renderActiveTab();
+          showToast(`${cnt} ta kelgan o‘quvchiga +5 coin berildi!`, 'success');
         });
         document.querySelectorAll('[data-del-user]').forEach(btn => {
           btn.addEventListener('click', () => {
