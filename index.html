@@ -1869,7 +1869,6 @@
         const tabs = [
           { id: 'ai', label: t('nav_ai'), icon: 'sparkles' },
           { id: 'home', label: t('nav_home'), icon: 'home' },
-          { id: 'chat', label: t('nav_chat'), icon: 'message-square' },
           { id: 'ballondor', label: t('nav_ballondor'), icon: 'trophy' },
           { id: 'reyting', label: t('nav_reyting'), icon: 'bar-chart-3' },
           { id: 'market', label: t('nav_market'), icon: 'shopping-bag' },
@@ -1946,7 +1945,6 @@
         const container = document.getElementById('main-content');
         if (activeTab === 'ai') renderSinfAi(container);
         else if (activeTab === 'home') renderHome(container);
-        else if (activeTab === 'chat') renderChat(container);
         else if (activeTab === 'ballondor') renderBallonDor(container);
         else if (activeTab === 'reyting') renderReyting(container);
         else if (activeTab === 'market') renderMarket(container);
@@ -1996,9 +1994,6 @@
                 <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">${t('homeTitle')}</h1>
                 <p class="text-indigo-100 text-sm sm:text-base mt-2 leading-relaxed">${t('homeDesc')}</p>
                 <div class="flex flex-wrap gap-2.5 mt-5">
-                  <button type="button" data-go="chat" class="px-4 py-2 rounded-xl bg-white text-indigo-700 font-bold text-xs hover:bg-indigo-50 transition flex items-center gap-1.5">
-                    <i data-lucide="message-square" class="w-4 h-4"></i> Sinf Chati
-                  </button>
                   <button type="button" data-go="battle" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs transition flex items-center gap-1.5">
                     <i data-lucide="swords" class="w-4 h-4"></i> Shaxmat Battle
                   </button>
@@ -2309,7 +2304,6 @@
                 <div class="pt-3 border-t border-slate-100 dark:border-slate-800">
                   <div class="flex items-center justify-between mb-1.5">
                     <h3 class="font-bold text-slate-900 dark:text-white text-sm">Oxirgi chat xabari</h3>
-                    <button type="button" data-go="chat" class="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline">Chatga o‘tish →</button>
                   </div>
                   ${lastMsg ? `
                     <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs">
